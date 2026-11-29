@@ -292,12 +292,21 @@ class SchemaDeploymentTests(unittest.TestCase):
             self.assertEqual(self.events, ['stop', 'backup', 'apply'])
 
     def test_retry_serial_migration_requires_deletion_baseline_and_exact_approval(self):
-        self.expected = self.expected + list(h.RECOVERY_RELEASE_MIGRATIONS) + [h.INVOICE_DELETION_MIGRATION]
+        self.assert_reviewed_delta([h.INVOICE_DELETION_MIGRATION], h.INVOICE_RETRY_SERIAL_MIGRATION)
+
+    def test_multiple_active_memories_migration_requires_retry_serial_baseline_and_exact_approval(self):
+        self.assert_reviewed_delta(
+            [h.INVOICE_DELETION_MIGRATION, h.INVOICE_RETRY_SERIAL_MIGRATION],
+            '20261129130000_AllowMultipleActiveFiscalMemories',
+        )
+
+    def assert_reviewed_delta(self, baseline_suffix, candidate):
+        self.expected = self.expected + list(h.RECOVERY_RELEASE_MIGRATIONS) + baseline_suffix
         manifest = self.release / 'api/schema/migrations.json'
         manifest.write_text(json.dumps(self.expected))
         current = self.current_release_with_migrations()
         self.applied = self.expected.copy()
-        self.expected = self.expected + [h.INVOICE_RETRY_SERIAL_MIGRATION]
+        self.expected = self.expected + [candidate]
         approval = self.root / 'recovery-migration-approved'
         self.db.identity = lambda: 'recovery_abcdef123456|argin_prod_app|true'
 
@@ -311,7 +320,7 @@ class SchemaDeploymentTests(unittest.TestCase):
             self.assertEqual(self.database_calls, [])
 
             approval.write_text(f'recovery_abcdef123456\n{self.release.name}\n')
-            manifest.write_text(json.dumps(self.expected + ['20261128100000_Unreviewed']))
+            manifest.write_text(json.dumps(self.expected + ['20261130100000_Unreviewed']))
             with self.assertRaisesRegex(h.Refused, 'migration target'):
                 self.run_reviewed_release(current)
             self.assertEqual(self.events, [])

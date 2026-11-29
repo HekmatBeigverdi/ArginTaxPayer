@@ -20,6 +20,20 @@ jobs:
   package:
     runs-on: ubuntu-24.04
     timeout-minutes: 55
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_DB: argintaxpayer_test
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: disposable-ci
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
     env:
       DOTNET_CLI_TELEMETRY_OPTOUT: '1'
       NEXT_TELEMETRY_DISABLED: '1'
@@ -43,6 +57,8 @@ jobs:
           cache: npm
           cache-dependency-path: apps/web/package-lock.json
       - name: Run API regression tests
+        env:
+          ARGIN_FISCAL_RECORD_TEST_DB: Host=127.0.0.1;Port=${{ job.services.postgres.ports[5432] }};Database=argintaxpayer_test;Username=postgres;Password=disposable-ci
         run: |
           dotnet restore ArginTaxPayer.sln
           dotnet test ArginTaxPayer.sln -c Release --no-restore

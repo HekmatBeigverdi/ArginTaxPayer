@@ -408,6 +408,7 @@ RECOVERY_RELEASE_MIGRATIONS = (
 )
 INVOICE_DELETION_MIGRATION = '20261123140000_AddInvoiceDeletionMarkers'
 INVOICE_RETRY_SERIAL_MIGRATION = '20261127100000_PreserveRejectedInvoiceBusinessSerial'
+MULTIPLE_FISCAL_MEMORIES_MIGRATION = '20261129130000_AllowMultipleActiveFiscalMemories'
 
 
 def read_regular_file(path, max_bytes, owner_uid, mode):
@@ -647,7 +648,10 @@ def migrate_release(release, database=None, stop=stop_services, restart=restart_
         baseline = migration_manifest(current_manifest)
         prior_approved_delta = list(RECOVERY_RELEASE_MIGRATIONS)
         deletion_baseline = prior_approved_delta + [INVOICE_DELETION_MIGRATION]
-        if baseline[-len(deletion_baseline):] == deletion_baseline:
+        retry_serial_baseline = deletion_baseline + [INVOICE_RETRY_SERIAL_MIGRATION]
+        if baseline[-len(retry_serial_baseline):] == retry_serial_baseline:
+            approved_delta = [MULTIPLE_FISCAL_MEMORIES_MIGRATION]
+        elif baseline[-len(deletion_baseline):] == deletion_baseline:
             approved_delta = [INVOICE_RETRY_SERIAL_MIGRATION]
         elif baseline[-len(prior_approved_delta):] == prior_approved_delta:
             approved_delta = [INVOICE_DELETION_MIGRATION]
