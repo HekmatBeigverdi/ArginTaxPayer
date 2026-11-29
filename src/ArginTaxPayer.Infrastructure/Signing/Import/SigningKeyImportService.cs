@@ -53,7 +53,8 @@ internal sealed class SigningKeyImportService(ISigningImportJournal journal, IGe
                 if (sameKeyTarget is not null)
                 {
                     await custody.EnsureReadyAsync(ct);
-                    var stored = await custody.StageAsync(sameKeyTarget.Identity, key, ct);
+                    var stored = await custody.RecoverAsync(sameKeyTarget.Identity, ct)
+                        ?? await custody.StageAsync(sameKeyTarget.Identity, key, ct);
                     if (stored.Identity != sameKeyTarget.Identity ||
                         stored.PublicFingerprintSha256 != key.PublicFingerprintSha256 ||
                         sameKeyTarget.PublicKeyResult.Status != SigningGenerationStatus.Replayed ||

@@ -98,6 +98,17 @@ public sealed class Phase09SigningGenerationPostgresTests
         var f = await CreateFixtureAsync();
         await using var db = new ArginTaxPayerDbContext(f.Options);
         await AddPlanAndAnotherMemoryAsync(db, f, SubscriptionPlanKind.Quantity);
+        var authorization = new IdentityAuthorizationService(db, new(db));
+        var participantScope = new ParticipantScopeService(db);
+        var registration = new FiscalMemoryManagementService(db, authorization, participantScope,
+            new(db, authorization, participantScope));
+        for (var i = 0; i < 2; i++)
+        {
+            var registered = await registration.RegisterAsync(f.Token, f.Scope.TaxpayerId,
+                new(Guid.NewGuid().ToString("N"), FiscalConnectionEnvironment.Production));
+            Assert.Equal(FiscalMemoryOperationStatus.Success, registered.Status);
+            Assert.Equal(FiscalMemoryStatus.PendingVerification, registered.Memory!.Status);
+        }
         var custody = new Phase09SigningKeyGenerationTests.Custody();
         var generator = Service(db, custody, new Phase09SigningKeyGenerationTests.Factory());
         var prior = await generator.GenerateAsync(f.Token, Request(f));

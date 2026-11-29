@@ -18,7 +18,7 @@ type Memory = { id: string; taxpayerId: string; memoryIdentifier: string; status
   authorityEnvironment: 1 | 2 | null; lastConnectionTestSucceeded: boolean | null; lastConnectionTestAtUtc: string | null;
   canVerifyAndActivate?: boolean };
 type KeyStatus = { hasKey: boolean; lifecycleState: number | null; recoveryAvailable: boolean;
-  replacementReviewAvailable: boolean; fingerprintSha256: string | null; configured: boolean; storageReady: boolean; connectionHistory: ConnectionHistory };
+  canReplaceWithoutReview: boolean; replacementReviewAvailable: boolean; fingerprintSha256: string | null; configured: boolean; storageReady: boolean; connectionHistory: ConnectionHistory };
 type Legacy = { memoryIdentifier: string; keyCustodyReady: boolean; publicFingerprintSha256?: string };
 const activationLabels: Record<number,string> = {1:"در انتظار بررسی و فعال‌سازی",2:"فعال",3:"تعلیق",4:"بازنشسته"};
 
@@ -161,7 +161,9 @@ export default function TaxpayerConnectionPanel({ taxpayerId, memories, loadingM
             activationLabel={activationLabels[currentMemory.status]??"نامشخص"}/>}
           {currentMemory.authorityEnvironment==null&&<p role="status" className="field-hint">محیط این حافظه هنوز تأیید نشده است؛ تعیین صریح محیط پیش از استفاده در صورتحساب لازم است.</p>}
           {status?.hasKey&&!managing&&<div className="connection-actions">
-            <button type="button" className="identity-secondary" onClick={openEntry}>مدیریت تنظیمات</button>
+            <button type="button" className="identity-secondary" onClick={openEntry}>
+              {status.canReplaceWithoutReview ? "آپلود دوبارهٔ کلید خصوصی" : "مدیریت تنظیمات"}
+            </button>
             {(view.needsKeyAction||status.recoveryAvailable)&&<button type="button" className="identity-primary" onClick={openEntry}>بررسی و بازیابی کلید</button>}
           </div>}
           {(setupOpen || method === "generate" && status === null && !statusError) && <div className="connection-setup" ref={entry}>
