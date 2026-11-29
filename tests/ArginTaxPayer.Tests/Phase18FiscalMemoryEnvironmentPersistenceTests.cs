@@ -35,13 +35,13 @@ public sealed class Phase18FiscalMemoryEnvironmentPersistenceTests
     }
 
     [Fact]
-    public void Production_can_be_registered_alongside_sandbox_but_not_beside_another_production_or_unclassified_memory()
+    public void Production_can_be_registered_alongside_existing_memories()
     {
         Assert.True(FiscalMemoryOnboardingPolicy.CanRegisterEnvironment(
             [FiscalConnectionEnvironment.Sandbox], FiscalConnectionEnvironment.Production));
-        Assert.False(FiscalMemoryOnboardingPolicy.CanRegisterEnvironment(
+        Assert.True(FiscalMemoryOnboardingPolicy.CanRegisterEnvironment(
             [FiscalConnectionEnvironment.Production], FiscalConnectionEnvironment.Production));
-        Assert.False(FiscalMemoryOnboardingPolicy.CanRegisterEnvironment(
+        Assert.True(FiscalMemoryOnboardingPolicy.CanRegisterEnvironment(
             [null], FiscalConnectionEnvironment.Production));
         Assert.False(FiscalMemoryOnboardingPolicy.CanRegisterEnvironment(
             [FiscalConnectionEnvironment.Sandbox], FiscalConnectionEnvironment.Sandbox));

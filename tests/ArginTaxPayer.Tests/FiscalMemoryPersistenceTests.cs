@@ -9,7 +9,7 @@ namespace ArginTaxPayer.Tests;
 public sealed class FiscalMemoryPersistenceTests
 {
     [Fact]
-    public void Fiscal_memory_requires_a_taxpayer_and_database_enforces_active_uniqueness()
+    public void Fiscal_memory_requires_a_taxpayer_and_only_its_identifier_is_unique()
     {
         var options = new DbContextOptionsBuilder<ArginTaxPayerDbContext>()
             .UseNpgsql("Host=localhost;Database=metadata_only;Username=unused;Password=unused")
@@ -26,8 +26,9 @@ public sealed class FiscalMemoryPersistenceTests
         Assert.Contains(entity.GetIndexes(), i =>
             i.IsUnique && i.Properties.Select(p => p.Name).SequenceEqual(new[] { "MemoryIdentifier" }));
         Assert.Contains(entity.GetIndexes(), i =>
-            i.IsUnique && i.GetFilter() == "status = 2" &&
-            i.Properties.Select(p => p.Name).SequenceEqual(new[] { "TaxpayerId" }));
+            !i.IsUnique && i.Properties.Select(p => p.Name).SequenceEqual(new[] { "TaxpayerId" }));
+        Assert.DoesNotContain(entity.GetIndexes(), i =>
+            i.IsUnique && i.Properties.Any(p => p.Name == nameof(FiscalMemory.TaxpayerId)));
         Assert.DoesNotContain(entity.GetProperties(), p =>
             p.Name.Contains("PrivateKey", StringComparison.OrdinalIgnoreCase));
     }

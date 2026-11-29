@@ -22,7 +22,7 @@ const { renderToStaticMarkup } = require('react-dom/server');
 const FiscalRecordModal = require('../app/parties/fiscal-record-modal.tsx').default;
 const Registration = require('../app/parties/participant-registration-modal.tsx').default;
 const record = { id: 'taxpayer-1', buyerId: 'customer-1', type: 'taxpayer',
-  kind: 1, name: 'نمونه', identifier: '', status: 'فعال' };
+  kind: 1, name: 'نمونه', identifier: '', status: 1 };
 const summaries = html => [...html.matchAll(/<summary[^>]*>(.*?)<\/summary>/gs)].map(x => x[1]);
 
 test('existing dossier renders three consolidated titles before any request resolves', () => {

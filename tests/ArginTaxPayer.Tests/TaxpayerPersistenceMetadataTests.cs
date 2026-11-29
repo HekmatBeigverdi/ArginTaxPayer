@@ -24,10 +24,4 @@ public sealed class TaxpayerPersistenceMetadataTests
         Assert.Null(entity.FindProperty("PasswordHash"));
         Assert.NotNull(db.Model.FindEntityType(typeof(ArginTaxPayer.Infrastructure.Persistence.Identity.IdentityUser)));
     }
-
-    [Fact]
-    public void Lifecycle_rejects_archived_profile_reactivation()
-    {
-        Assert.False(TaxpayerLifecyclePolicy.CanTransition(TaxpayerStatus.Archived, TaxpayerStatus.Active));
-    }
 }

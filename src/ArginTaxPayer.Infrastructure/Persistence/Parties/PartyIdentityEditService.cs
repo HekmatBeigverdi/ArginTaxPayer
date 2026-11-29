@@ -31,6 +31,56 @@ public sealed class PartyIdentityEditService(ArginTaxPayerDbContext db,
             CapturedAtUtc = at
         };
 
+    public async Task<PartyIdentityEditStatus> SetArchivedAsync(string? bearer, Guid customerId,
+        Guid partyId, long expectedRevision, bool archive, CancellationToken ct = default)
+    {
+        var actor = await identity.CurrentUserIdAsync(bearer, ct);
+        if (actor is null) return PartyIdentityEditStatus.Unauthenticated;
+        if (customerId == Guid.Empty || partyId == Guid.Empty || expectedRevision < 1)
+            return PartyIdentityEditStatus.Invalid;
+
+        try
+        {
+            return await db.Database.CreateExecutionStrategy().ExecuteAsync(async () =>
+            {
+                db.ChangeTracker.Clear();
+                await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
+                if (await identity.CurrentUserIdAsync(bearer, ct) != actor)
+                    return PartyIdentityEditStatus.Unauthenticated;
+                if (!await scope.CanManageAsync(actor.Value, customerId, ct))
+                    return PartyIdentityEditStatus.Forbidden;
+                var party = await db.Parties.SingleOrDefaultAsync(p => p.Id == partyId &&
+                    db.CustomerPartyLinks.Any(link => link.PartyId == p.Id &&
+                        link.CustomerUserId == customerId && link.UnlinkedAtUtc == null), ct);
+                if (party is null) return PartyIdentityEditStatus.NotFound;
+                var current = archive ? PartyStatus.Active : PartyStatus.Archived;
+                if (party.Revision != expectedRevision || party.Status != current ||
+                    await db.CustomerPartyLinks.AnyAsync(link => link.PartyId == partyId &&
+                        link.CustomerUserId != customerId && link.UnlinkedAtUtc == null, ct))
+                    return PartyIdentityEditStatus.Conflict;
+
+                var now = DateTime.UtcNow;
+                db.PartyIdentityHistories.Add(CapturePrevious(party, actor.Value, now));
+                party.Status = archive ? PartyStatus.Archived : PartyStatus.Active;
+                party.Revision++;
+                party.UpdatedAtUtc = now;
+                await db.SaveChangesAsync(ct);
+                await transaction.CommitAsync(ct);
+                return PartyIdentityEditStatus.Success;
+            });
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            db.ChangeTracker.Clear();
+            return PartyIdentityEditStatus.Conflict;
+        }
+        catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.SerializationFailure)
+        {
+            db.ChangeTracker.Clear();
+            return PartyIdentityEditStatus.Conflict;
+        }
+    }
+
     public async Task<PartyIdentityEditResult> UpdateAsync(string? bearer, Guid customerId,
         Guid partyId, PartyIdentityEditInput input, CancellationToken ct = default)
     {

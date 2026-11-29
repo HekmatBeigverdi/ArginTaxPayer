@@ -26,7 +26,7 @@ test("backend captures previous buyer version before editing across all update p
 test("archive remains separate from identity conversion and invoice snapshots reserved for future", () => {
   const ui = read("app/parties/fiscal-record-modal.tsx");
   const migration = read("../../src/ArginTaxPayer.Infrastructure/Persistence/Migrations/20261015170000_AddPartyIdentityHistory.cs");
-  assert.match(ui, /mode === "archive" \? buyerPath/);
+  assert.match(ui, /"\/archive-status"/);
   assert.match(migration, /party_identity_history/);
   assert.match(migration, /ReferentialAction\.Restrict/);
 });

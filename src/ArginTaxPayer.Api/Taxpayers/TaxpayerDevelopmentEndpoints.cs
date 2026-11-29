@@ -188,19 +188,16 @@ public static class TaxpayerDevelopmentEndpoints
         routes.MapPost("/api/dev/taxpayers/{taxpayerId:guid}/archive", async (
             Guid taxpayerId, [FromBody] ScopedArchiveRequest request,
             HttpContext http, TaxpayerScopeService service, CancellationToken ct) =>
-        {
-            if (!IsLocal(http)) return Results.NotFound();
-            var result = await service.ArchiveAsync(Bearer(http), taxpayerId, request, ct);
-            return result.Decision switch
-            {
-                TaxpayerScopeDecision.Unauthenticated => Results.Unauthorized(),
-                TaxpayerScopeDecision.Forbidden => Results.StatusCode(403),
-                TaxpayerScopeDecision.NotFound => Results.NotFound(),
-                TaxpayerScopeDecision.Conflict => Results.Conflict(new { error = "taxpayer_in_use_or_stale_revision" }),
-                TaxpayerScopeDecision.Invalid => Results.BadRequest(new { error = "invalid_archive_request" }),
-                _ => Results.Ok(new { archived = true })
-            };
-        }).WithTags("Taxpayer Scope (Development)");
+            !IsLocal(http) ? Results.NotFound() :
+                ArchiveStatus(await service.ArchiveAsync(Bearer(http), taxpayerId, request, ct), true))
+            .WithTags("Taxpayer Scope (Development)");
+
+        routes.MapPost("/api/dev/taxpayers/{taxpayerId:guid}/restore", async (
+            Guid taxpayerId, [FromBody] ScopedArchiveRequest request,
+            HttpContext http, TaxpayerScopeService service, CancellationToken ct) =>
+            !IsLocal(http) ? Results.NotFound() :
+                ArchiveStatus(await service.RestoreAsync(Bearer(http), taxpayerId, request, ct), false))
+            .WithTags("Taxpayer Scope (Development)");
 
         routes.MapPatch("/api/dev/taxpayers/{taxpayerId:guid}/display-name", async (
             Guid taxpayerId, [FromBody] ScopedRenameRequest request,
@@ -377,4 +374,14 @@ public static class TaxpayerDevelopmentEndpoints
         var header = http.Request.Headers.Authorization.ToString();
         return header.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase) ? header[7..].Trim() : null;
     }
+    private static IResult ArchiveStatus(ScopedTaxpayerResult result, bool archived) => result.Decision switch
+    {
+        TaxpayerScopeDecision.Unauthenticated => Results.Unauthorized(),
+        TaxpayerScopeDecision.Forbidden => Results.StatusCode(403),
+        TaxpayerScopeDecision.NotFound => Results.NotFound(),
+        TaxpayerScopeDecision.Conflict => Results.Conflict(new { error = "status_or_revision_conflict" }),
+        TaxpayerScopeDecision.Invalid => Results.BadRequest(new { error = "invalid_archive_request" }),
+        _ => Results.Ok(new { archived })
+    };
+
 }

@@ -131,7 +131,7 @@ export default function TaxpayerWorkspace({ isLevel1, initialTaxpayerId, showCre
     } catch (ex) { setError((ex as Error).message); }
     finally { setBusy(false); }
   }
-  async function addMemory(event: FormEvent<HTMLFormElement>, publicKey?: string) {
+  async function addMemory(event: FormEvent<HTMLFormElement>, onRegistered: (memoryId: string) => void, publicKey?: string) {
     event.preventDefault(); if (!details || busy) return;
     const memoryIdentifier = String(new FormData(event.currentTarget).get("memoryIdentifier") ?? "").trim();
     setBusy(true); setError(""); setNotice("");
@@ -139,7 +139,8 @@ export default function TaxpayerWorkspace({ isLevel1, initialTaxpayerId, showCre
       const memory = await request<Memory>("/" + details.id + "/memories", "POST",
         { memoryIdentifier, authorityEnvironment: 1 });
       setPreparedKey(publicKey ? { memoryId: memory.id, publicKey } : null);
-      setNotice("کد حافظه ثبت شد. کلید خصوصی همین حافظه را وارد کنید و سپس اتصال را آزمایش کنید.");
+      setNotice("کد حافظهٔ " + memory.memoryIdentifier + " ثبت شد.");
+      onRegistered(memory.id);
       setMemories(current => current.some(item => item.id === memory.id) ?
         current.map(item => item.id === memory.id ? memory : item) : [...current, memory]);
     } catch (ex) { setError((ex as Error).message); } finally { setBusy(false); }
@@ -209,8 +210,8 @@ export default function TaxpayerWorkspace({ isLevel1, initialTaxpayerId, showCre
               taxpayerId={initialTaxpayerId || selectedId} memories={memories}
               loadingMemories={detailsLoading} onLoadingChange={setImportLoading} isLevel1={isLevel1}
               preparedKey={preparedKey}
-              memoryRegistration={!memories.some(m=>m.authorityEnvironment===1||m.authorityEnvironment==null) ?
-                publicKey => <form className="identity-form" onSubmit={event => void addMemory(event, publicKey)}>
+              memoryRegistration={details?.status === 1 ?
+                (onRegistered, publicKey) => <form className="identity-form" onSubmit={event => void addMemory(event, onRegistered, publicKey)}>
                   <label htmlFor="new-memory">کد حافظه مالیاتی Production</label>
                   <input id="new-memory" name="memoryIdentifier" dir="ltr" required maxLength={64}
                     pattern="[A-Za-z0-9]+" disabled={busy}/>

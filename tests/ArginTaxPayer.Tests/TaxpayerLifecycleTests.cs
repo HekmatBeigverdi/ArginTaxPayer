@@ -13,9 +13,9 @@ public sealed class TaxpayerLifecycleTests
     [InlineData(TaxpayerStatus.Suspended, TaxpayerStatus.Active, true)]
     [InlineData(TaxpayerStatus.Active, TaxpayerStatus.Archived, true)]
     [InlineData(TaxpayerStatus.Suspended, TaxpayerStatus.Archived, true)]
-    [InlineData(TaxpayerStatus.Archived, TaxpayerStatus.Active, false)]
+    [InlineData(TaxpayerStatus.Archived, TaxpayerStatus.Active, true)]
     [InlineData(TaxpayerStatus.Archived, TaxpayerStatus.Suspended, false)]
-    public void State_machine_enforces_terminal_archive(TaxpayerStatus from, TaxpayerStatus to, bool allowed)
+    public void State_machine_allows_archived_taxpayers_to_be_restored_to_active(TaxpayerStatus from, TaxpayerStatus to, bool allowed)
         => Assert.Equal(allowed, TaxpayerLifecyclePolicy.CanTransition(from, to));
 
     [Fact]

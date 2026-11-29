@@ -18,7 +18,7 @@ type FiscalEntry = { id: string; customerUserId: string; type: "buyer" | "taxpay
   kind: number; displayName: string; identifier: string; status: number };
 type FiscalPage = { items: FiscalEntry[]; page: number; pageSize: number; total: number };
 type Row = { id: string; buyerId: string; type: "buyer" | "taxpayer"; kind: number | null;
-  name: string; identifier: string; status: string; ownerName: string };
+  name: string; identifier: string; status: number; ownerName: string };
 
 const kindLabel = (kind: number | null) => kind === 1 ? "شخص حقیقی" : kind === 2 ? "شخص حقوقی" : "تعیین‌نشده";
 const customerOptionLabel = (account: Buyer) => {
@@ -71,7 +71,7 @@ export default function BuyerTaxpayerDirectory({ admin, level1, actorUserId }: {
       setRows(fiscal.items.map(item => ({
         id: item.id, buyerId: item.customerUserId, type: item.type,
         kind: item.kind, name: item.displayName, identifier: item.identifier,
-        status: item.status === 1 ? "فعال" : "غیرفعال",
+        status: item.status,
         ownerName: item.customerUserId
       })));
       setTotal(fiscal.total);
@@ -174,7 +174,7 @@ export default function BuyerTaxpayerDirectory({ admin, level1, actorUserId }: {
             <td>{(activePage-1)*20+i+1}</td>
             <td>{r.type === "buyer" ? "خریدار" : "مؤدی"}</td><td>{kindLabel(r.kind)}</td>
             <td>{r.name}</td><td><bdi dir="ltr">{r.identifier}</bdi></td>
-            <td>{r.ownerName}</td><td><span className="console-status">{r.status}</span></td>
+            <td>{r.ownerName}</td><td><span className="console-status">{r.status === 1 ? "فعال" : r.type === "taxpayer" && r.status === 2 ? "تعلیق" : "بایگانی"}</span></td>
             <td><button className="console-row-action" type="button"
               onClick={() => setSelectedRecord(r)}>
               مشاهده پرونده</button></td>

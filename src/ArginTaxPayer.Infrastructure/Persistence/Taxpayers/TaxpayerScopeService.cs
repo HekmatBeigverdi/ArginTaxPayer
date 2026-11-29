@@ -88,49 +88,62 @@ public sealed class TaxpayerScopeService(ArginTaxPayerDbContext db, IdentityAuth
             new(TaxpayerScopeDecision.Allowed, profile);
     }
 
-    /// <summary>
-    /// Soft archive only. Keep fiscal IDs, history and any invoice FK alive.
-    /// Reject when a memory already exists; no deletion of bound fiscal identities.
-    /// Invoice references will be immutable FK + document snapshots in Phase07.
-    /// </summary>
-    public async Task<ScopedTaxpayerResult> ArchiveAsync(
-        string? token, Guid taxpayerId, ScopedArchiveRequest? request, CancellationToken ct = default)
+    public Task<ScopedTaxpayerResult> ArchiveAsync(string? token, Guid taxpayerId,
+        ScopedArchiveRequest? request, CancellationToken ct = default) =>
+        ChangeArchiveStatusAsync(token, taxpayerId, request, TaxpayerStatus.Archived, ct);
+
+    public Task<ScopedTaxpayerResult> RestoreAsync(string? token, Guid taxpayerId,
+        ScopedArchiveRequest? request, CancellationToken ct = default) =>
+        ChangeArchiveStatusAsync(token, taxpayerId, request, TaxpayerStatus.Active, ct);
+
+    private async Task<ScopedTaxpayerResult> ChangeArchiveStatusAsync(
+        string? token, Guid taxpayerId, ScopedArchiveRequest? request,
+        TaxpayerStatus target, CancellationToken ct)
     {
         var actorId = await identity.CurrentUserIdAsync(token, ct);
         if (actorId is null) return new(TaxpayerScopeDecision.Unauthenticated);
-        if (request is null || request.ExpectedRevision < 1) return new(TaxpayerScopeDecision.Invalid);
+        if (taxpayerId == Guid.Empty || request is null || request.ExpectedRevision < 1)
+            return new(TaxpayerScopeDecision.Invalid);
         try
         {
             return await db.Database.CreateExecutionStrategy().ExecuteAsync(async () =>
             {
-                // Ownership transfers and profile archiving must serialize against
-                // each other; never rely on a stale pre-transaction role check.
+                db.ChangeTracker.Clear();
                 await using var tx = await db.Database.BeginTransactionAsync(
                     System.Data.IsolationLevel.Serializable, ct);
                 if (await identity.CurrentUserIdAsync(token, ct) != actorId)
                     return new ScopedTaxpayerResult(TaxpayerScopeDecision.Unauthenticated);
-                var taxpayer = await ScopedCommandQuery(actorId.Value, false)
-                    .AsNoTracking()
-                    .Where(p => p.Id == taxpayerId)
-                    .Select(p => new { p.CustomerUserId, p.Revision, p.Status })
-                    .SingleOrDefaultAsync(ct);
-                if (taxpayer is null || taxpayer.CustomerUserId is null ||
-                    !await participantScope.CanManageAsync(actorId.Value, taxpayer.CustomerUserId.Value, ct))
+                var scoped = ScopedCommandQuery(actorId.Value, false).Where(p => p.Id == taxpayerId);
+                var taxpayer = await scoped.AsNoTracking().SingleOrDefaultAsync(ct);
+                if (taxpayer?.CustomerUserId is not { } customerId ||
+                    !await participantScope.CanManageAsync(actorId.Value, customerId, ct))
                     return new ScopedTaxpayerResult(TaxpayerScopeDecision.Forbidden);
                 if (taxpayer.Revision != request.ExpectedRevision ||
-                    taxpayer.Status != TaxpayerStatus.Active)
+                    (target == TaxpayerStatus.Active && taxpayer.Status != TaxpayerStatus.Archived) ||
+                    !TaxpayerLifecyclePolicy.CanTransition(taxpayer.Status, target))
                     return new ScopedTaxpayerResult(TaxpayerScopeDecision.Conflict);
+
                 var now = DateTime.UtcNow;
-                var changed = await ScopedCommandQuery(actorId.Value, false)
-                    .Where(p => p.Id == taxpayerId && p.Revision == request.ExpectedRevision &&
-                        p.Status == TaxpayerStatus.Active &&
-                        !db.FiscalMemories.Any(m => m.TaxpayerId == p.Id))
-                    .ExecuteUpdateAsync(u => u.SetProperty(p => p.Status, TaxpayerStatus.Archived)
+                var changed = await scoped
+                    .Where(p => p.Revision == request.ExpectedRevision && p.Status == taxpayer.Status)
+                    .ExecuteUpdateAsync(u => u.SetProperty(p => p.Status, target)
                         .SetProperty(p => p.Revision, p => p.Revision + 1)
                         .SetProperty(p => p.UpdatedAtUtc, now), ct);
                 if (changed != 1) return new ScopedTaxpayerResult(TaxpayerScopeDecision.Conflict);
+                db.TaxpayerProfileChanges.Add(new TaxpayerProfileChange
+                {
+                    Id = Guid.NewGuid(), TaxpayerId = taxpayerId, ActorUserId = actorId.Value,
+                    FromRevision = taxpayer.Revision, ToRevision = taxpayer.Revision + 1,
+                    PriorDisplayName = taxpayer.DisplayName, NewDisplayName = taxpayer.DisplayName,
+                    PriorNormalizedIdentifier = taxpayer.NormalizedIdentifier,
+                    NewNormalizedIdentifier = taxpayer.NormalizedIdentifier,
+                    PriorStatus = taxpayer.Status, NewStatus = target, ChangedAtUtc = now
+                });
+                await db.SaveChangesAsync(ct);
                 await tx.CommitAsync(ct);
-                return new ScopedTaxpayerResult(TaxpayerScopeDecision.Allowed);
+                return new ScopedTaxpayerResult(TaxpayerScopeDecision.Allowed, new TaxpayerProfileView(
+                    taxpayerId, taxpayer.Kind, taxpayer.NormalizedIdentifier, taxpayer.DisplayName,
+                    target, taxpayer.Revision + 1));
             });
         }
         catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.SerializationFailure)

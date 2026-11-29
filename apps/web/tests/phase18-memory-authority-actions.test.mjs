@@ -92,7 +92,7 @@ test('each environment presents only its persisted memories to import and read-o
  for(const environment of ['production','sandbox']){
   let state=0;
   const component=loadTsx(new URL('../app/taxpayers/taxpayer-connection-panel.tsx',import.meta.url),{
-   modules:{react:{...React,useEffect:()=>{},useCallback:fn=>fn,useRef:()=>({current:null}),useState(initial){const i=state++;return [i===1?environment:i===2&&environment==='production'?'old':i===7?{hasKey:false,recoveryAvailable:false,connectionHistory:{available:true,lastAttempt:null,lastSuccess:null}}:i===12?false:initial,()=>{}];}}}
+   modules:{react:{...React,useEffect:()=>{},useCallback:fn=>fn,useRef:()=>({current:null}),useState(initial){const i=state++;return [i===1?environment:i===2&&environment==='production'?'old':i===7?{memoryId:environment==="production"?"old":"test",data:{hasKey:false,recoveryAvailable:false,connectionHistory:{available:true,lastAttempt:null,lastSuccess:null}}}:i===12?false:initial,()=>{}];}}}
   });
   const tree=component.default({taxpayerId:id,loadingMemories:false,memories:[
    {id:'prod',taxpayerId:id,memoryIdentifier:'REAL01',status:1,revision:1,authorityEnvironment:1},

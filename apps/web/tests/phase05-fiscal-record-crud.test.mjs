@@ -16,16 +16,17 @@ test("selected fiscal record ID not customer account ID drives its modal", () =>
 test("buyer edit is revision guarded and archive preserves persisted identity", () => {
   const modal = read("app/parties/fiscal-record-modal.tsx");
   assert.match(modal, /expectedRevision: person\.revision/);
-  assert.match(modal, /archive: true/);
-  assert.match(modal, /mode === "archive" \? buyerPath/);
+  assert.match(modal, /expectedRevision: person\.revision, archived/);
+  assert.match(modal, /"\/archive-status"/);
   assert.doesNotMatch(modal, /method: "DELETE"/);
   assert.match(modal, /بایگانی خریدار|بایگانی /);
 });
 
-test("seller memory binding blocks archive but allows scoped rename", () => {
+test("taxpayer can be archived and restored without changing its fiscal memories", () => {
   const service = read("../../src/ArginTaxPayer.Infrastructure/Persistence/Taxpayers/TaxpayerScopeService.cs");
   assert.match(service, /ArchiveAsync/);
-  assert.match(service, /FiscalMemories\.Any\(/);
+  assert.match(service, /RestoreAsync/);
+  assert.doesNotMatch(service, /FiscalMemories\.Any\(/);
   assert.match(service, /TaxpayerStatus\.Archived/);
   assert.match(service, /participantScope\.CanManageAsync/);
 });
