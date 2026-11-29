@@ -40,7 +40,7 @@ export default function SearchableSelect({
   const [open,setOpen]=useState(false);
   const [query,setQuery]=useState("");
   const [active,setActive]=useState(0);
-  const [placement,setPlacement]=useState<{top:number;left:number;width:number;height:number;above:boolean}|null>(null);
+  const [placement,setPlacement]=useState<{top:number;left:number;width:number;height:number;above:boolean;container:HTMLElement}|null>(null);
   const root=useRef<HTMLDivElement>(null);
   const control=useRef<HTMLDivElement>(null);
   const input=useRef<HTMLInputElement>(null);
@@ -62,9 +62,11 @@ export default function SearchableSelect({
     const above=rect.top-margin;
     const useAbove=below<190&&above>below;
     const height=Math.max(100,Math.min(maxHeight,(useAbove?above:below)-gap));
+    // Native modal dialogs sit in the top layer, above popups attached to the body.
+    const container=root.current?.closest<HTMLElement>("dialog[open]")??document.body;
     setPlacement({top:useAbove?Math.max(margin,rect.top-gap-height):rect.bottom+gap,
       left:Math.max(margin,Math.min(rect.left,window.innerWidth-rect.width-margin)),
-      width:Math.min(rect.width,window.innerWidth-2*margin),height,above:useAbove});
+      width:Math.min(rect.width,window.innerWidth-2*margin),height,above:useAbove,container});
   },[]);
 
   const openMenu=()=>{
@@ -128,7 +130,7 @@ export default function SearchableSelect({
     if(Math.abs(actualTop-placement.top)>1)setPlacement(current=>current?{...current,top:actualTop}:current);
   },[open,placement,items.length,loading,error]);
 
-  const popupContent=open&&placement&&typeof document!=="undefined"?createPortal(
+  const popupContent=open&&placement?createPortal(
     <div ref={popup} className="searchable-select__popup" style={{top:placement.top,left:placement.left,width:placement.width,maxHeight:placement.height}}
       dir="rtl" aria-label="فهرست انتخاب">
       <div className="searchable-select__popup-head">
@@ -152,7 +154,7 @@ export default function SearchableSelect({
             {option.value===value&&<svg className="searchable-select__check" viewBox="0 0 20 20" aria-label="انتخاب‌شده"><path d="m4 10 4 4 8-9"/></svg>}
           </button>)}
         </div>}
-    </div>,document.body):null;
+    </div>,placement.container):null;
 
   return <div className="searchable-select" ref={root}>
     <div ref={control} className={`searchable-select__control ${open?"is-open":""}`}>
