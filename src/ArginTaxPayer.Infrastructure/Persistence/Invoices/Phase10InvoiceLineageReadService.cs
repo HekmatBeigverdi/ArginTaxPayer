@@ -31,12 +31,10 @@ public sealed class Phase10InvoiceLineageReadService(
             .SingleOrDefaultAsync(ct);
         if(owner is null)return (InvoiceApiDecision.NotFound,null);
         var lineageRootId=await ResolveLineageRootAsync(db,owner.Value,taxpayerId,invoiceId,ct);
-        // Collapse retries of the logical original into its latest dispatched
-        // generation, then traverse legal successors from that node. Using the
-        // overall effective invoice here would start at a return/correction and
-        // hide the original and earlier legal links.
-        invoiceId=await ReadLatestSandboxRetryInvoiceAsync(db,owner.Value,taxpayerId,
+        // Use one dispatched generation of the original before following its legal successors.
+        invoiceId=await ReadLatestOriginalRetryInvoiceAsync(db,owner.Value,taxpayerId,
             lineageRootId,ct)??lineageRootId;
+        var hasOriginalRetry=invoiceId!=lineageRootId;
         var invoice=await db.InvoiceDocuments.AsNoTracking()
             .Where(i=>i.Id==invoiceId&&i.TaxpayerId==taxpayerId&&i.CustomerUserId==owner.Value)
             .Select(i=>new{i.Id,i.Subject,i.IssueDateUtc})
@@ -136,10 +134,6 @@ WITH RECURSIVE {SandboxRetryLineageQuery.Ctes}, lineage AS (
    created_at_utc,subject,state,true AS is_production,false AS is_retry
   FROM authority_invoice_legal_relations
   UNION ALL
-  SELECT id,predecessor_invoice_id,successor_invoice_id,NULL::varchar AS predecessor_fiscal_tax_id,
-   customer_user_id,taxpayer_id,created_at_utc,1 AS subject,1 AS state,true AS is_production,false AS is_retry
-  FROM invoice_rejection_replacements
-  UNION ALL
   SELECT NULL::uuid,predecessor_invoice_id,successor_invoice_id,NULL::varchar,
    customer_user_id,taxpayer_id,created_at_utc,2 AS subject,state,false AS is_production,true AS is_retry
   FROM sandbox_retries
@@ -161,10 +155,6 @@ WITH RECURSIVE {SandboxRetryLineageQuery.Ctes}, lineage AS (
   SELECT id,predecessor_invoice_id,successor_invoice_id,predecessor_fiscal_tax_id,customer_user_id,taxpayer_id,
    created_at_utc,subject,state,true AS is_production,false AS is_retry
   FROM authority_invoice_legal_relations
-  UNION ALL
-  SELECT id,predecessor_invoice_id,successor_invoice_id,NULL::varchar AS predecessor_fiscal_tax_id,
-   customer_user_id,taxpayer_id,created_at_utc,1 AS subject,1 AS state,true AS is_production,false AS is_retry
-  FROM invoice_rejection_replacements
   UNION ALL
   SELECT NULL::uuid,predecessor_invoice_id,successor_invoice_id,NULL::varchar,
    customer_user_id,taxpayer_id,created_at_utc,2 AS subject,state,false AS is_production,true AS is_retry
@@ -202,9 +192,7 @@ SELECT d.id,d.subject,d.issue_date_utc,
     AND op.taxpayer_id=d.taxpayer_id
   ORDER BY op.created_at_utc DESC LIMIT 1),
   lineage.is_production,lineage.state,lineage.depth,lineage.created_at_utc,lineage.id,
-  (SELECT CASE WHEN lineage.is_retry OR EXISTS(SELECT 1 FROM invoice_rejection_replacements rr
-      WHERE rr.id=lineage.id AND rr.successor_invoice_id=d.id)
-     THEN @root_system_code ELSE sr.system_code END
+  (SELECT CASE WHEN lineage.is_retry THEN @root_system_code ELSE sr.system_code END
    FROM invoice_support_references sr
    WHERE sr.source_id=d.id AND sr.source_kind='document' LIMIT 1),
   lineage.predecessor_fiscal_tax_id,lineage.is_retry
@@ -258,7 +246,7 @@ ORDER BY lineage.depth,lineage.created_at_utc,lineage.id
                     retryNodeIds.Contains(n.InvoiceId)&&n.InvoiceId!=latestRetry);
             }
             return (InvoiceApiDecision.Success,
-                new(attempted||retryNodeIds.Count>0,nodes.Count>1||retryNodeIds.Count>0,
+                new(attempted||hasOriginalRetry||retryNodeIds.Count>0,nodes.Count>1||hasOriginalRetry||retryNodeIds.Count>0,
                     state is 4 or 6,nodes));
         }
         finally{if(opened)await conn.CloseAsync();}
@@ -304,7 +292,7 @@ SELECT invoice_id FROM ancestors ORDER BY depth DESC LIMIT 1
         finally{if(opened)await connection.CloseAsync();}
     }
 
-    private static async Task<Guid?> ReadLatestSandboxRetryInvoiceAsync(
+    private static async Task<Guid?> ReadLatestOriginalRetryInvoiceAsync(
         ArginTaxPayerDbContext db,Guid owner,Guid taxpayer,Guid root,CancellationToken ct)
     {
         var connection=db.Database.GetDbConnection();
@@ -314,22 +302,38 @@ SELECT invoice_id FROM ancestors ORDER BY depth DESC LIMIT 1
         {
             await using var command=connection.CreateCommand();
             command.CommandText=$"""
-WITH RECURSIVE {SandboxRetryLineageQuery.Ctes}, retries AS (
- SELECT @root::uuid AS invoice_id,0 AS depth,NULL::timestamptz AS created_at_utc,
-  ARRAY[@root::uuid] AS visited
+WITH RECURSIVE {SandboxRetryLineageQuery.Ctes}, retry_edges AS (
+ SELECT predecessor_invoice_id,successor_invoice_id,created_at_utc AS submitted_at_utc,false AS accepted
+ FROM sandbox_retries WHERE customer_user_id=@owner AND taxpayer_id=@taxpayer
  UNION ALL
- SELECT r.successor_invoice_id,path.depth+1,r.created_at_utc,
+ SELECT r.predecessor_invoice_id,r.successor_invoice_id,dispatch.submitted_at_utc,
+  EXISTS(SELECT 1 FROM invoice_successful_rejection_replacements accepted
+    WHERE accepted.customer_user_id=r.customer_user_id AND accepted.taxpayer_id=r.taxpayer_id
+      AND accepted.predecessor_invoice_id=r.predecessor_invoice_id
+      AND accepted.successor_invoice_id=r.successor_invoice_id) AS accepted
+ FROM invoice_rejection_replacements r
+ JOIN LATERAL (
+  SELECT max(COALESCE(attempt.started_at_utc,op.created_at_utc)) AS submitted_at_utc
+  FROM invoice_dispatch_operations op
+  LEFT JOIN invoice_dispatch_attempts attempt ON attempt.operation_id=op.id
+  WHERE op.invoice_id=r.successor_invoice_id AND op.customer_user_id=r.customer_user_id
+    AND op.taxpayer_id=r.taxpayer_id AND (attempt.id IS NOT NULL OR op.state IN (4,5,6,8))
+ ) dispatch ON dispatch.submitted_at_utc IS NOT NULL
+ WHERE r.customer_user_id=@owner AND r.taxpayer_id=@taxpayer
+), retries AS (
+ SELECT @root::uuid AS invoice_id,0 AS depth,NULL::timestamptz AS submitted_at_utc,
+  false AS accepted,ARRAY[@root::uuid] AS visited
+ UNION ALL
+ SELECT r.successor_invoice_id,path.depth+1,r.submitted_at_utc,r.accepted,
   path.visited||r.successor_invoice_id
- FROM retries path JOIN sandbox_retries r
-  ON r.predecessor_invoice_id=path.invoice_id
-  AND r.customer_user_id=@owner AND r.taxpayer_id=@taxpayer
+ FROM retries path JOIN retry_edges r ON r.predecessor_invoice_id=path.invoice_id
  WHERE path.depth<100 AND NOT r.successor_invoice_id=ANY(path.visited)
 )
 SELECT path.invoice_id FROM retries path
 JOIN invoice_documents d ON d.id=path.invoice_id
  AND d.customer_user_id=@owner AND d.taxpayer_id=@taxpayer
-WHERE path.depth>0
-ORDER BY path.depth DESC,path.created_at_utc DESC,path.invoice_id DESC LIMIT 1
+WHERE path.depth>0 AND d.deleted_at_utc IS NULL
+ORDER BY path.accepted DESC,path.submitted_at_utc DESC,path.depth DESC,path.invoice_id DESC LIMIT 1
 """;
             foreach(var (name,value) in new (string,object)[]{("root",root),
                 ("owner",owner),("taxpayer",taxpayer)})

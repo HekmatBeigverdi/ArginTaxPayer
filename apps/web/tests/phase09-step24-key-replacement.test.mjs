@@ -1,10 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { loadTsx } from "./helpers/load-tsx.mjs";
+const React = createRequire(import.meta.url)("react");
 const cs = p => readFileSync(new URL("../../../"+p,import.meta.url),"utf8");
 const ts = p => readFileSync(new URL("../"+p,import.meta.url),"utf8");
 
-test("key claim admits replacement only with an unconsumed 24h approval tied to prior revision",()=>{
+test("reviewed key claim requires an unconsumed 24h approval tied to prior revision",()=>{
   const journal=cs("src/ArginTaxPayer.Infrastructure/Persistence/Signing/EfSigningGenerationJournal.cs");
   assert.match(journal,/\(r\.Kind == 2 \|\| r\.Kind == 3\) && r\.State == 2 && r\.ExpiresAtUtc > now/);
   assert.match(journal,/r\.CurrentKeyVersionId == prior\.Id/);
@@ -26,17 +29,50 @@ test("key finalization consumes approval and selects new key in the same journal
   assert.doesNotMatch(journal,/DbSigningKeyEnvelopes\.Remove/);
 });
 
-test("same public key can restore custody while different-key replacement still needs approval",()=>{
+test("same public key can restore custody and replacing a different key uses plan permissions",()=>{
   const existing=ts("app/taxpayers/existing-key-import.tsx");
   const generation=ts("app/taxpayers/signing-key-generation.tsx");
   assert.match(existing,/state\.replacementApproved/);
-  assert.match(existing,/اگر اثرانگشت کلید عمومی با کلید ثبت‌شدهٔ همین حافظه یکسان باشد/);
+  assert.match(existing,/state\.canReplaceWithoutReview/);
   const journal=cs("src/ArginTaxPayer.Infrastructure/Persistence/Signing/EfSigningImportJournal.cs");
   const service=cs("src/ArginTaxPayer.Infrastructure/Signing/Import/SigningKeyImportService.cs");
   assert.match(journal,/FindSameKeyTargetAsync/);
   assert.match(service,/FindSameKeyTargetAsync/);
   assert.match(service,/custody\.StageAsync\(sameKeyTarget\.Identity, key, ct\)/);
-  assert.match(generation,/state\.hasKey && !state\.replacementApproved/);
+  assert.match(generation,/state\.hasKey && !replacementAllowed/);
   assert.match(generation,/state\.freshLogin/);
   assert.match(existing,/state\.freshLogin/);
+});
+
+
+test("a freshly signed-in owner can re-upload a registered quantity-plan key", () => {
+  for (const permissions of [
+    { canManagePrivateKey: true, freshLogin: true, enabled: true },
+    { canManagePrivateKey: true, freshLogin: false, enabled: false },
+    { canManagePrivateKey: false, freshLogin: true, enabled: false }
+  ]) {
+    let index = 0;
+    const { default: ExistingKeyImport } = loadTsx(
+      new URL("../app/taxpayers/existing-key-import.tsx", import.meta.url), {
+        modules: { react: {
+          ...React, useEffect: () => {}, useCallback: fn => fn, useRef: () => ({ current: null }),
+          useState: initial => {
+            const hook = index++;
+            return [hook === 1 ? {
+              ...permissions, canReplaceWithoutReview: permissions.canManagePrivateKey,
+              configured: true, storageReady: true, hasKey: true, lifecycleState: 2
+            } : initial, () => {}];
+          }
+        } }
+      });
+    const tree = ExistingKeyImport({
+      taxpayerId: "taxpayer", memories: [{ id: "registered", memoryIdentifier: "SECOND" }],
+      loadingMemories: false, hideMemorySelector: true, allowExistingKeyEntry: true
+    });
+    const walk = node => !node || typeof node !== "object" ? [] :
+      [node, ...React.Children.toArray(node.props?.children).flatMap(walk)];
+    const upload = walk(tree).find(node => node.type === "input" && node.props.type === "file");
+    assert.ok(upload);
+    assert.equal(upload.props.disabled, !permissions.enabled);
+  }
 });

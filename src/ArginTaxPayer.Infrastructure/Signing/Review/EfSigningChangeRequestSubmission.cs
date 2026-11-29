@@ -1,6 +1,7 @@
 using System.Data;
 using ArginTaxPayer.Application.Signing;
 using ArginTaxPayer.Domain.Signing;
+using ArginTaxPayer.Domain.Subscriptions;
 using ArginTaxPayer.Infrastructure.Persistence;
 using ArginTaxPayer.Infrastructure.Persistence.Signing;
 using Microsoft.EntityFrameworkCore;
@@ -58,12 +59,11 @@ public sealed class EfSigningChangeRequestSubmission(ArginTaxPayerDbContext db,
                     return new(SigningChangeSubmissionStatus.Conflict);
                 return new(SigningChangeSubmissionStatus.Replayed, View(existing));
             }
-            // Phase12 entitlement is not authoritative yet. Never grant a second memory from this
-            // endpoint; only a request for the currently sole registered memory is admitted.
-            var memories = await db.FiscalMemories.AsNoTracking()
-                .Where(m => m.TaxpayerId == taxpayerId).Select(m => m.Id).Take(2).ToListAsync(ct);
-            if (memories.Count != 1 || memories[0] != memoryId)
-                return new(SigningChangeSubmissionStatus.SecondMemoryDenied);
+            if (await OwnerAsync(bearer, taxpayerId, memoryId, ct) != owner)
+                return new(SigningChangeSubmissionStatus.Forbidden);
+            var plan = await authorization.ReadActivePlanKindAsync(owner.Value, DateTime.UtcNow, ct);
+            if (plan is not { } kind || !SubscriptionBindingPolicy.IsSingleTaxpayer(kind))
+                return new(SigningChangeSubmissionStatus.ReviewUnavailableForPlan);
             var key = await db.SigningKeyVersions.AsNoTracking().Where(k =>
                 k.CustomerUserId == owner && k.TaxpayerId == taxpayerId &&
                 k.FiscalMemoryId == memoryId && k.LifecycleState == 2)

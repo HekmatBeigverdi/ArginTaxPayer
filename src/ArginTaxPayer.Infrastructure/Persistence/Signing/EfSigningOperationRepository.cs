@@ -40,9 +40,8 @@ public sealed partial class EfSigningOperationRepository : ISigningOperationRepo
     {
         var actor = await identity.CurrentUserIdAsync(bearer, ct);
         if (actor is null) return null;
-        // The scope always contains the customer's owner id. Authorized Level 1
-        // and assigned Level 2 users may operate on that scope as administrators;
-        // the ownerOnly argument is retained for call-site compatibility.
+        // Sealing requires consent from the customer who owns the key.
+        if (ownerOnly && actor.Value != scope.CustomerUserId) return null;
         if (!await participants.CanManageAsync(actor.Value, scope.CustomerUserId, ct)) return null;
         if (!await db.TaxpayerProfiles.AsNoTracking().AnyAsync(p =>
             p.Id == scope.TaxpayerId && p.CustomerUserId == scope.CustomerUserId &&

@@ -48,6 +48,9 @@ async function proxy(req: NextRequest, context: Context, method: 'GET' | 'POST')
       operationId: typeof data.operationId === 'string' && uuid.test(data.operationId) ? data.operationId : null,
       generationOperationId: typeof data.generationOperationId === 'string' && uuid.test(data.generationOperationId) ? data.generationOperationId : null,
       hasKey: data.hasKey === true, recoveryAvailable: data.recoveryAvailable === true, replacementApproved: data.replacementApproved === true, fingerprintSha256: fingerprint(data.fingerprintSha256),
+      canManagePrivateKey: data.canManagePrivateKey === true,
+      canReplaceWithoutReview: data.canReplaceWithoutReview === true,
+      replacementReviewAvailable: data.replacementReviewAvailable === true,
       lifecycleState: Number.isInteger(data.lifecycleState) ? data.lifecycleState : null, portalVerified: false
     });
     const key = data.publicKey;

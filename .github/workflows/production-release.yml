@@ -62,6 +62,13 @@ jobs:
         run: |
           dotnet restore ArginTaxPayer.sln
           dotnet test ArginTaxPayer.sln -c Release --no-restore
+      - name: Run signing and invoice lineage PostgreSQL regressions
+        env:
+          RUN_ARGINTAXPAYER_PG_INTEGRATION: '1'
+          ConnectionStrings__ArginTaxPayerDb: Host=127.0.0.1;Port=${{ job.services.postgres.ports[5432] }};Database=argintaxpayer_test;Username=postgres;Password=disposable-ci
+        run: >-
+          dotnet test tests/ArginTaxPayer.Tests -c Release --no-build
+          --filter 'FullyQualifiedName~Phase09SigningGenerationPostgresTests|FullyQualifiedName~Phase09SigningImportPostgresTests|FullyQualifiedName~Phase10InvoiceLineageQueryTests|FullyQualifiedName~RejectedInvoiceReplacementTests'
       - name: Build versioned API/Web/Backup
         run: |
           product_version="$(node -p "require('./apps/web/package.json').version")"

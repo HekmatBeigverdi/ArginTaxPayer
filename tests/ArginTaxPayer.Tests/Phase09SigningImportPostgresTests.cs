@@ -121,6 +121,27 @@ public sealed class Phase09SigningImportPostgresTests
     }
 
     [Phase09PostgresFact]
+    public async Task Matching_private_key_restores_missing_custody_without_creating_a_new_key_version()
+    {
+        var f = await CreateFixtureAsync();
+        await using var db = new ArginTaxPayerDbContext(f.Options);
+        var custody = new Phase09SigningKeyGenerationTests.Custody();
+        var service = Service(db, custody);
+        using var rsa = RSA.Create(2048);
+        var first = await service.ImportAsync(f.Token, Request(f),
+            Phase09SigningKeyImportTests.Input(rsa, SigningPrivateKeyFormat.Pkcs8Der));
+        Assert.Equal(SigningGenerationStatus.Created, first.Status);
+        custody.Stored = null;
+
+        var restored = await service.ImportAsync(f.Token, Request(f),
+            Phase09SigningKeyImportTests.Input(rsa, SigningPrivateKeyFormat.Pkcs8Der));
+        Assert.Equal(SigningGenerationStatus.Replayed, restored.Status);
+        Assert.Equal(first.PublicKey!.KeyVersionId, restored.PublicKey!.KeyVersionId);
+        Assert.Equal(2, custody.Stages);
+        Assert.Equal(1, await db.SigningKeyVersions.CountAsync(k => k.FiscalMemoryId == f.Scope.FiscalMemoryId));
+    }
+
+    [Phase09PostgresFact]
     public async Task Lost_acknowledgement_recovers_same_import_without_second_stage()
     {
         var f = await CreateFixtureAsync();

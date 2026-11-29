@@ -1,11 +1,16 @@
+using System.Security.Cryptography;
 using ArginTaxPayer.Application.Signing;
 using ArginTaxPayer.Domain.Signing;
+using ArginTaxPayer.Domain.Subscriptions;
 using ArginTaxPayer.Domain.Taxpayers;
 using ArginTaxPayer.Infrastructure.Persistence;
 using ArginTaxPayer.Infrastructure.Persistence.Identity;
 using ArginTaxPayer.Infrastructure.Persistence.Parties;
 using ArginTaxPayer.Infrastructure.Persistence.Signing;
 using ArginTaxPayer.Infrastructure.Persistence.Taxpayers;
+using ArginTaxPayer.Infrastructure.Persistence.Subscriptions;
+using ArginTaxPayer.Infrastructure.Signing.Import;
+using ArginTaxPayer.Infrastructure.Signing.Review;
 using ArginTaxPayer.Infrastructure.Signing.Generation;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
@@ -86,6 +91,118 @@ public sealed class Phase09SigningGenerationPostgresTests
     private static SigningKeyGenerationService Service(ArginTaxPayerDbContext db,
         Phase09SigningKeyGenerationTests.Custody custody, Phase09SigningKeyGenerationTests.Factory factory) =>
         new((ISigningGenerationJournal)new EfSigningOperationRepository(db), custody, factory);
+
+    [Phase09PostgresFact]
+    public async Task Quantity_plan_can_import_a_different_key_for_its_second_memory_without_review()
+    {
+        var f = await CreateFixtureAsync();
+        await using var db = new ArginTaxPayerDbContext(f.Options);
+        await AddPlanAndAnotherMemoryAsync(db, f, SubscriptionPlanKind.Quantity);
+        var authorization = new IdentityAuthorizationService(db, new(db));
+        var participantScope = new ParticipantScopeService(db);
+        var registration = new FiscalMemoryManagementService(db, authorization, participantScope,
+            new(db, authorization, participantScope));
+        for (var i = 0; i < 2; i++)
+        {
+            var registered = await registration.RegisterAsync(f.Token, f.Scope.TaxpayerId,
+                new(Guid.NewGuid().ToString("N"), FiscalConnectionEnvironment.Production));
+            Assert.Equal(FiscalMemoryOperationStatus.Success, registered.Status);
+            Assert.Equal(FiscalMemoryStatus.PendingVerification, registered.Memory!.Status);
+        }
+        var custody = new Phase09SigningKeyGenerationTests.Custody();
+        var generator = Service(db, custody, new Phase09SigningKeyGenerationTests.Factory());
+        var prior = await generator.GenerateAsync(f.Token, Request(f));
+        Assert.Equal(SigningGenerationStatus.Created, prior.Status);
+
+        var journal = new EfSigningOperationRepository(db);
+        var state = await journal.ReadImportOnboardingAsync(f.Token, f.Scope.TaxpayerId, f.Scope.FiscalMemoryId);
+        Assert.True(state.CanReplaceWithoutReview);
+        Assert.False(state.ReplacementReviewAvailable);
+        var submission = new EfSigningChangeRequestSubmission(db, journal);
+        var review = await submission.SubmitAsync(f.Token, f.Scope.TaxpayerId, f.Scope.FiscalMemoryId,
+            new(Guid.NewGuid(), prior.PublicKey!.Revision, (SigningChangeKind)3, "technical_issue", "Synthetic key review"));
+        Assert.Equal(SigningChangeSubmissionStatus.ReviewUnavailableForPlan, review.Status);
+
+        var importer = new SigningKeyImportService(journal, custody, new Pkcs8SigningKeyParser());
+        using var replacement = RSA.Create(2048);
+        var result = await importer.ImportAsync(f.Token, new(f.Scope.TaxpayerId, f.Scope.FiscalMemoryId,
+            Guid.NewGuid(), SigningOperationPolicy.LegacyProfile, SigningOperationPolicy.ConsentVersion, true, null),
+            new(SigningPrivateKeyFormat.Pkcs8Der, replacement.ExportPkcs8PrivateKey()));
+        Assert.Equal(SigningGenerationStatus.Created, result.Status);
+        Assert.Equal(result.PublicKey!.KeyVersionId, await db.SigningKeySelections
+            .Where(s => s.FiscalMemoryId == f.Scope.FiscalMemoryId).Select(s => s.KeyVersionId).SingleAsync());
+        Assert.Equal(3, await db.SigningKeyVersions.Where(k => k.Id == prior.PublicKey!.KeyVersionId)
+            .Select(k => k.LifecycleState).SingleAsync());
+        Assert.False(await db.SigningChangeRequests.AnyAsync(r => r.FiscalMemoryId == f.Scope.FiscalMemoryId));
+    }
+
+    [Phase09PostgresFact]
+    public async Task Timed_plan_can_request_review_for_a_specific_memory_even_with_another_memory()
+    {
+        var f = await CreateFixtureAsync();
+        await using var db = new ArginTaxPayerDbContext(f.Options);
+        await AddPlanAndAnotherMemoryAsync(db, f, SubscriptionPlanKind.AnnualSingleTaxpayer);
+        var generator = Service(db, new Phase09SigningKeyGenerationTests.Custody(),
+            new Phase09SigningKeyGenerationTests.Factory());
+        var key = await generator.GenerateAsync(f.Token, Request(f));
+        Assert.Equal(SigningGenerationStatus.Created, key.Status);
+        Assert.Equal(SigningGenerationStatus.Conflict, (await generator.GenerateAsync(f.Token, Request(f))).Status);
+
+        var journal = new EfSigningOperationRepository(db);
+        var state = await journal.ReadImportOnboardingAsync(f.Token, f.Scope.TaxpayerId, f.Scope.FiscalMemoryId);
+        Assert.False(state.CanReplaceWithoutReview);
+        Assert.True(state.ReplacementReviewAvailable);
+        var submission = new EfSigningChangeRequestSubmission(db, journal);
+        var result = await submission.SubmitAsync(f.Token, f.Scope.TaxpayerId, f.Scope.FiscalMemoryId,
+            new(Guid.NewGuid(), key.PublicKey!.Revision, (SigningChangeKind)3, "technical_issue", "Synthetic key review"));
+        Assert.Equal(SigningChangeSubmissionStatus.Created, result.Status);
+        Assert.Equal(f.Scope.FiscalMemoryId, result.Request!.FiscalMemoryId);
+    }
+
+    [Phase09PostgresFact]
+    public async Task Administrator_can_view_signing_status_but_cannot_start_an_owner_key_write()
+    {
+        var f = await CreateFixtureAsync();
+        await using var db = new ArginTaxPayerDbContext(f.Options);
+        var now = DateTime.UtcNow;
+        var admin = new IdentityUser { Id = Guid.NewGuid(), NormalizedEmail = Guid.NewGuid() + "@example.invalid", CreatedAtUtc = now };
+        db.IdentityUsers.Add(admin);
+        db.IdentityUserRoles.Add(new() { UserId = admin.Id, Role = IdentityRoleNames.Level1, AssignedAtUtc = now });
+        db.IdentityMfaStates.Add(new() { UserId = admin.Id, EnabledAtUtc = now, EncryptedSecret = "test" });
+        await db.SaveChangesAsync();
+
+        var token = (await new IdentitySessionService(db).CreateMfaSessionAsync(admin.Id))!.AccessToken;
+        var journal = new EfSigningOperationRepository(db);
+        var status = await journal.ReadImportOnboardingForViewerAsync(token, f.Scope.TaxpayerId, f.Scope.FiscalMemoryId);
+        Assert.Equal(SigningGenerationStatus.Replayed, status.Status);
+        Assert.False(status.CanManagePrivateKey);
+        var generator = Service(db, new Phase09SigningKeyGenerationTests.Custody(),
+            new Phase09SigningKeyGenerationTests.Factory());
+        Assert.Equal(SigningGenerationStatus.Forbidden, (await generator.GenerateAsync(token, Request(f))).Status);
+        Assert.False(await db.SigningOperations.AnyAsync(o => o.FiscalMemoryId == f.Scope.FiscalMemoryId));
+    }
+
+    private static async Task AddPlanAndAnotherMemoryAsync(ArginTaxPayerDbContext db, Fixture f, SubscriptionPlanKind kind)
+    {
+        var now = DateTime.UtcNow.AddMinutes(-1);
+        var root = Guid.NewGuid();
+        db.IdentityUsers.Add(new() { Id = root, NormalizedEmail = root + "@example.invalid", CreatedAtUtc = now });
+        var plan = new StoredSubscriptionPlan { Id = Guid.NewGuid(), Code = Guid.NewGuid().ToString("N"),
+            Kind = kind, ValidityDays = 365, InvoiceUnitLimit = kind == SubscriptionPlanKind.Quantity ? 100 : null,
+            IsActive = true, CreatedAtUtc = now };
+        var price = new StoredSubscriptionPrice { Id = Guid.NewGuid(), PlanId = plan.Id, RootAdminUserId = root,
+            Audience = PriceAudience.RootDirect, PriceIrr = 1000, EffectiveFromUtc = now, CreatedAtUtc = now };
+        db.SubscriptionPlans.Add(plan);
+        db.SubscriptionPrices.Add(price);
+        db.CustomerSubscriptions.Add(new() { Id = Guid.NewGuid(), CustomerUserId = f.Scope.CustomerUserId,
+            PlanId = plan.Id, PriceVersionId = price.Id, Kind = kind, RootAdminUserId = root,
+            ValidityDays = plan.ValidityDays, InvoiceUnitLimit = plan.InvoiceUnitLimit, PriceIrr = price.PriceIrr,
+            State = SubscriptionLifecycle.Active, PurchasedAtUtc = now, ActivatedAtUtc = now, ExpiresAtUtc = now.AddDays(365) });
+        db.FiscalMemories.Add(new() { Id = Guid.NewGuid(), TaxpayerId = f.Scope.TaxpayerId,
+            MemoryIdentifier = Guid.NewGuid().ToString("N"), AuthorityEnvironment = FiscalConnectionEnvironment.Production,
+            Status = FiscalMemoryStatus.Active, CreatedAtUtc = now, UpdatedAtUtc = now });
+        await db.SaveChangesAsync();
+    }
 
     [Phase09PostgresFact]
     public async Task Approved_replacement_resumes_pending_generation_and_consumes_approval_with_selection_audit()

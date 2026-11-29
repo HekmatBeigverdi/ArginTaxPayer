@@ -12,20 +12,25 @@ const service = readFileSync(new URL("../../../src/ArginTaxPayer.Infrastructure/
 const program = readFileSync(new URL("../../../src/ArginTaxPayer.Api/Program.cs", import.meta.url), "utf8");
 
 test("same selected fiscal memory drives change requests", () => {
-  for (const environment of ["production", "sandbox"]) {
+  for (const [environment, reviewAvailable] of [["production", true], ["sandbox", true], ["production", false]]) {
     let index=0;
     const panel=loadTsx(new URL("../app/taxpayers/taxpayer-connection-panel.tsx",import.meta.url),{
       modules:{react:{...React,useEffect:()=>{},useCallback:fn=>fn,useRef:()=>({current:null}),
-        useState:initial=>{const i=index++;return [i===1?environment:i===4?true:i===7?{hasKey:true,connectionHistory:{available:true,lastAttempt:null,lastSuccess:null}}:i===12?false:initial,()=>{}];}}}
+        useState:initial=>{const i=index++;return [i===1?environment:i===4?true:i===7?{memoryId:environment==="production"?"real-memory":"test-memory",data:{hasKey:true,replacementReviewAvailable:reviewAvailable,connectionHistory:{available:true,lastAttempt:null,lastSuccess:null}}}:i===12?false:initial,()=>{}];}}}
     });
     const tree=panel.default({taxpayerId:"taxpayer",loadingMemories:false,memories:[
       {id:"real-memory",authorityEnvironment:1},{id:"test-memory",authorityEnvironment:2},
       {id:"unclassified",authorityEnvironment:null}]});
     const walk=node=>!node||typeof node!=="object"?[]:[node,...React.Children.toArray(node.props?.children).flatMap(walk)];
     const child=walk(tree).find(node=>node.type?.name==="SigningChangeRequestPanel");
-    assert.ok(child);
-    assert.equal(child.props.taxpayerId,"taxpayer");
-    assert.equal(child.props.memoryId,environment==="production"?"real-memory":"test-memory");
+    if (reviewAvailable) {
+      assert.ok(child);
+      assert.equal(child.props.taxpayerId,"taxpayer");
+      assert.equal(child.props.memoryId,environment==="production"?"real-memory":"test-memory");
+    } else {
+      assert.equal(child, undefined);
+      assert.equal(walk(tree).find(node=>node.type?.name==="FiscalMemoryChangeRequestPanel"), undefined);
+    }
   }
   assert.match(ui, /expectedKeyRevision: revision/);
   assert.match(ui, /crypto\.randomUUID\(\)/);
@@ -35,7 +40,7 @@ test("change requests do not approve, activate a second memory or alter keys", (
   assert.match(service, /AuthorizeOwnerAsync/);
   assert.doesNotMatch(service, /ReadImportOnboardingAsync/);
   assert.match(service, /BeginTransactionAsync\(IsolationLevel\.Serializable/);
-  assert.match(service, /memories\.Count != 1/);
+  assert.match(service, /SubscriptionBindingPolicy\.IsSingleTaxpayer/);
   assert.match(service, /key\.Revision != input\.ExpectedKeyRevision/);
   assert.match(service, /SubjectKind = 4/);
   assert.match(service, /change_request_submitted/);

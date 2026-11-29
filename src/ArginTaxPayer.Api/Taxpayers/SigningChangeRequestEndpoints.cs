@@ -62,7 +62,7 @@ public static class SigningChangeRequestEndpoints
                 SigningChangeSubmissionStatus.Invalid => "invalid_request",
                 SigningChangeSubmissionStatus.Forbidden => "forbidden",
                 SigningChangeSubmissionStatus.NotFound => "not_found",
-                SigningChangeSubmissionStatus.SecondMemoryDenied => "second_memory_requires_plan_review",
+                SigningChangeSubmissionStatus.ReviewUnavailableForPlan => "key_review_unavailable_for_plan",
                 SigningChangeSubmissionStatus.KeyNotReady => "key_not_ready",
                 _ => "conflict"
             };
