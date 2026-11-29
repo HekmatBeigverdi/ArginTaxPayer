@@ -83,7 +83,7 @@ public sealed partial class EfSigningOperationRepository : ISigningGenerationJou
             if (await db.SigningKeyVersions.AnyAsync(k =>
                 k.FiscalMemoryId == op.FiscalMemoryId && k.LifecycleState == 1, ct))
                 return new(SigningPersistenceStatus.Conflict);
-            if (prior is not null)
+            if (prior is not null && !await CanReplaceWithoutReviewAsync(reservation.Scope, actor, now, ct))
             {
                 var permission = await db.SigningChangeRequests.AsNoTracking().AnyAsync(r =>
                     r.CustomerUserId == op.CustomerUserId && r.TaxpayerId == op.TaxpayerId &&
@@ -93,7 +93,7 @@ public sealed partial class EfSigningOperationRepository : ISigningGenerationJou
                     r.ConsumedAtUtc == null && r.ConsumedByOperationRecordId == null, ct);
                 if (!permission) return new(SigningPersistenceStatus.Conflict);
             }
-            else if (await db.SigningKeyVersions.AnyAsync(k => k.FiscalMemoryId == op.FiscalMemoryId, ct))
+            else if (prior is null && await db.SigningKeyVersions.AnyAsync(k => k.FiscalMemoryId == op.FiscalMemoryId, ct))
                 return new(SigningPersistenceStatus.Conflict);
             if (!await db.SigningConsents.AnyAsync(c => c.OperationRecordId == op.Id &&
                 c.ActorUserId == actor && c.ConsentVersion == SigningOperationPolicy.ConsentVersion, ct))
@@ -168,12 +168,12 @@ public sealed partial class EfSigningOperationRepository : ISigningGenerationJou
             if (!await db.SigningConsents.AnyAsync(c => c.OperationRecordId == op.Id &&
                 c.ActorUserId == actor && c.ConsentVersion == SigningOperationPolicy.ConsentVersion, ct))
                 return new(SigningPersistenceStatus.IntegrityFailure);
-            // A replacement consumes exactly one still-live Level1 approval in this
-            // same journal transaction. Prior ciphertext and immutable audit remain intact.
-            var previous = await db.SigningKeyVersions.SingleOrDefaultAsync(k =>
+            // Recheck the plan at seal time. A reviewed replacement consumes its approval
+            // in the same transaction that selects the new key.
+            var previous = await db.SigningKeyVersions.Where(k =>
                 k.CustomerUserId == id.CustomerUserId && k.TaxpayerId == id.TaxpayerId &&
                 k.FiscalMemoryId == id.FiscalMemoryId && (k.LifecycleState == 2 || k.LifecycleState == 4) &&
-                k.Id != id.KeyVersionId, ct);
+                k.Id != id.KeyVersionId).OrderByDescending(k => k.VersionNumber).FirstOrDefaultAsync(ct);
             SigningChangeRequest? approval = null;
             if (previous is not null)
             {
@@ -184,7 +184,8 @@ public sealed partial class EfSigningOperationRepository : ISigningGenerationJou
                     r.ExpectedKeyRevision == previous.Revision &&
                     (r.Kind == 2 || r.Kind == 3) && r.State == 2 && r.ExpiresAtUtc > now &&
                     r.ConsumedByOperationRecordId == null && r.ConsumedAtUtc == null, ct);
-                if (approval is null || key.VersionNumber != previous.VersionNumber + 1)
+                if (key.VersionNumber != previous.VersionNumber + 1 ||
+                    approval is null && !await CanReplaceWithoutReviewAsync(scope, actor, now, ct))
                     return new(SigningPersistenceStatus.Conflict);
             }
             else if (key.VersionNumber != 1)
@@ -199,34 +200,40 @@ public sealed partial class EfSigningOperationRepository : ISigningGenerationJou
             key.Revision++;
             keyRevision = key.Revision;
             key.UpdatedAtUtc = now < key.UpdatedAtUtc ? key.UpdatedAtUtc : now;
-            if (previous is not null && approval is not null)
+            if (previous is not null)
             {
-                previous.LifecycleState = 3; // historical/replaced: do not delete encrypted key
-                previous.Revision++;
-                previous.UpdatedAtUtc = now;
-                db.SigningAuditEvents.Add(new SigningAuditEvent
+                if (previous.LifecycleState == 2)
                 {
-                    Id = Guid.NewGuid(), CustomerUserId = id.CustomerUserId,
-                    TaxpayerId = id.TaxpayerId, FiscalMemoryId = id.FiscalMemoryId,
-                    OperationRecordId = op.Id, ActorUserId = actor, SubjectKind = 2,
-                    SubjectId = previous.Id, Revision = previous.Revision,
-                    ActionCode = "key_replaced", OutcomeCode = "Replaced",
-                    PublicFingerprintSha256 = previous.PublicFingerprintSha256,
-                    OccurredAtUtc = now
-                });
-                approval.State = 4;
-                approval.ConsumedAtUtc = now;
-                approval.ConsumedByOperationRecordId = op.Id;
-                approval.Revision++;
-                db.SigningAuditEvents.Add(new SigningAuditEvent
+                    previous.LifecycleState = 3; // historical/replaced: do not delete encrypted key
+                    previous.Revision++;
+                    previous.UpdatedAtUtc = now;
+                    db.SigningAuditEvents.Add(new SigningAuditEvent
+                    {
+                        Id = Guid.NewGuid(), CustomerUserId = id.CustomerUserId,
+                        TaxpayerId = id.TaxpayerId, FiscalMemoryId = id.FiscalMemoryId,
+                        OperationRecordId = op.Id, ActorUserId = actor, SubjectKind = 2,
+                        SubjectId = previous.Id, Revision = previous.Revision,
+                        ActionCode = "key_replaced", OutcomeCode = "Replaced",
+                        PublicFingerprintSha256 = previous.PublicFingerprintSha256,
+                        OccurredAtUtc = now
+                    });
+                }
+                if (approval is not null)
                 {
-                    Id = Guid.NewGuid(), CustomerUserId = id.CustomerUserId,
-                    TaxpayerId = id.TaxpayerId, FiscalMemoryId = id.FiscalMemoryId,
-                    OperationRecordId = op.Id, ActorUserId = actor, SubjectKind = 4,
-                    SubjectId = approval.Id, Revision = approval.Revision,
-                    ActionCode = "change_approval_consumed",
+                    approval.State = 4;
+                    approval.ConsumedAtUtc = now;
+                    approval.ConsumedByOperationRecordId = op.Id;
+                    approval.Revision++;
+                    db.SigningAuditEvents.Add(new SigningAuditEvent
+                    {
+                        Id = Guid.NewGuid(), CustomerUserId = id.CustomerUserId,
+                        TaxpayerId = id.TaxpayerId, FiscalMemoryId = id.FiscalMemoryId,
+                        OperationRecordId = op.Id, ActorUserId = actor, SubjectKind = 4,
+                        SubjectId = approval.Id, Revision = approval.Revision,
+                        ActionCode = "change_approval_consumed",
                     OutcomeCode = "Consumed", OccurredAtUtc = now
-                });
+                    });
+                }
                 var selection = await db.SigningKeySelections.SingleOrDefaultAsync(x =>
                     x.FiscalMemoryId == id.FiscalMemoryId &&
                     x.CustomerUserId == id.CustomerUserId && x.TaxpayerId == id.TaxpayerId, ct);

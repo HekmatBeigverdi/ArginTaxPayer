@@ -18,7 +18,7 @@ type Memory = { id: string; taxpayerId: string; memoryIdentifier: string; status
   authorityEnvironment: 1 | 2 | null; lastConnectionTestSucceeded: boolean | null; lastConnectionTestAtUtc: string | null;
   canVerifyAndActivate?: boolean };
 type KeyStatus = { hasKey: boolean; lifecycleState: number | null; recoveryAvailable: boolean;
-  fingerprintSha256: string | null; configured: boolean; storageReady: boolean; connectionHistory: ConnectionHistory };
+  replacementReviewAvailable: boolean; fingerprintSha256: string | null; configured: boolean; storageReady: boolean; connectionHistory: ConnectionHistory };
 type Legacy = { memoryIdentifier: string; keyCustodyReady: boolean; publicFingerprintSha256?: string };
 const activationLabels: Record<number,string> = {1:"در انتظار بررسی و فعال‌سازی",2:"فعال",3:"تعلیق",4:"بازنشسته"};
 
@@ -177,14 +177,17 @@ export default function TaxpayerConnectionPanel({ taxpayerId, memories, loadingM
               allowExistingKeyEntry={managing} onCompleted={()=>{setManaging(false);refresh();}}/>}
             {method === "generate" && <SigningKeyGeneration key={taxpayerId+":"+selectedMemoryId} taxpayerId={taxpayerId}
               memories={chosen} loadingMemories={loadingMemories} hideMemorySelector onCompleted={()=>{setManaging(false);refresh();}}/>}
-            <details><summary>درخواست بررسی یا تغییر کلید</summary><SigningChangeRequestPanel taxpayerId={taxpayerId} memoryId={selectedMemoryId}/></details>
+            {status?.hasKey && status.replacementReviewAvailable &&
+              <details><summary>درخواست بررسی یا تغییر کلید</summary>
+                <SigningChangeRequestPanel key={selectedMemoryId} taxpayerId={taxpayerId} memoryId={selectedMemoryId}/>
+              </details>}
           </div>}
           <SigningConnectionTest key={taxpayerId+":"+selectedMemoryId} taxpayerId={taxpayerId} memories={chosen}
             loadingMemories={loadingMemories||reading} hideMemorySelector compact
             oneTimeEnvironment={currentMemory.authorityEnvironment==null?"Production":undefined}
             onReenterPrivateKey={openEntry} onTestCompleted={authenticated=>{if(authenticated)setManaging(false);void changed();}}
             onAuthenticated={authenticated=>setTestedMemoryId(authenticated?selectedMemoryId:"")}/>
-          {environment==="production"&&status&&<FiscalMemoryChangeRequestPanel taxpayerId={taxpayerId}
+          {environment==="production"&&status?.replacementReviewAvailable&&<FiscalMemoryChangeRequestPanel taxpayerId={taxpayerId}
             memoryId={selectedMemoryId} memoryIdentifier={currentMemory.memoryIdentifier} history={summaryHistory}/>}
           {(managing||currentMemory.status===1&&status?.connectionHistory.lastAttempt?.status==="Authenticated")&&
             <FiscalMemoryAuthorityActions taxpayerId={taxpayerId} isLevel1={isLevel1} memories={chosen} selectedMemory={currentMemory}

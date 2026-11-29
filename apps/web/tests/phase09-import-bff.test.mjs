@@ -72,3 +72,11 @@ test('import response drops non-public PEM blocks', async () => run(async () => 
   assert.equal((await response.json()).publicKeyPem, undefined);
 }, async () => Response.json({ publicKey: { keyVersionId: id, fingerprintSha256: 'a'.repeat(64),
   pem: publicPem.replaceAll('PUBLIC', 'PRIVATE') } }, { status: 201 })));
+
+test('signing status forwards explicit permissions and defaults absent privileges to false', async () => run(async () => {
+  const response = await GET(request('GET'), context());
+  const state = await response.json();
+  assert.equal(state.canManagePrivateKey, true);
+  assert.equal(state.canReplaceWithoutReview, true);
+  assert.equal(state.replacementReviewAvailable, false);
+}, async () => Response.json({ canManagePrivateKey: true, canReplaceWithoutReview: true })));

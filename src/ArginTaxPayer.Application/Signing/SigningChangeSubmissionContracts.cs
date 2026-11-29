@@ -7,7 +7,7 @@ public sealed record SigningChangeRequestInput(Guid RequestId, long ExpectedKeyR
     SigningChangeKind Kind, string ReasonCode, string Explanation);
 public enum SigningChangeSubmissionStatus
 {
-    Created, Replayed, Invalid, Forbidden, NotFound, Conflict, SecondMemoryDenied, KeyNotReady
+    Created, Replayed, Invalid, Forbidden, NotFound, Conflict, ReviewUnavailableForPlan, KeyNotReady
 }
 public sealed record SigningChangeRequestView(Guid Id, Guid FiscalMemoryId, SigningChangeKind Kind,
     string ReasonCode, string Explanation, SigningChangeReviewState State,

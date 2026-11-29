@@ -56,6 +56,7 @@ public static class SigningImportEndpoints
                 else storageReady = true;
                 return Results.Ok(new { connectionHistory, storageReady, configured = Configured(config), generationConfigured = config["SigningKeyGeneration:Enabled"] == "true" && ProtectionReady(config), state.FreshLogin,
                     state.OperationId, state.GenerationOperationId, state.HasKey, state.FingerprintSha256, state.LifecycleState, state.RecoveryAvailable, state.ReplacementApproved,
+                    state.CanManagePrivateKey, state.CanReplaceWithoutReview, state.ReplacementReviewAvailable,
                     portalVerified = false });
             }
             catch (Exception) { return Results.Json(new { error = "service_unavailable" }, statusCode: 503); }

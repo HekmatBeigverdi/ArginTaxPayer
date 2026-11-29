@@ -37,10 +37,10 @@ test("One-time approval binds selected version and an expiring review", () => {
   assert.match(review, /EnabledAtUtc != null/);
 });
 
-test("Second memory entitlement is denied absent authoritative plan capacity", () => {
+test("Signing review uses the active timed plan and is scoped to the selected memory", () => {
   const submission = src("src/ArginTaxPayer.Infrastructure/Signing/Review/EfSigningChangeRequestSubmission.cs");
-  assert.match(submission, /memories\.Count != 1/);
-  assert.match(submission, /SecondMemoryDenied/);
+  assert.match(submission, /ReadActivePlanKindAsync/);
+  assert.match(submission, /ReviewUnavailableForPlan/);
 });
 
 test("Database private key storage is wrapped, integrity-bound and no plaintext is inserted", () => {

@@ -6,7 +6,7 @@ type Context = { params: Promise<{ taxpayerId: string; memoryId: string }> };
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const reasons = /^[a-z][a-z0-9_]{2,63}$/;
 const allowErrors = new Set(["invalid_request", "forbidden", "not_found", "conflict",
-  "second_memory_requires_plan_review", "key_not_ready"]);
+  "key_review_unavailable_for_plan", "key_not_ready"]);
 const reply = (status: number, value: unknown) => NextResponse.json(value,
   { status, headers: { "Cache-Control": "no-store" } });
 const validItem = (item: any) => item && uuid.test(item.id) &&
