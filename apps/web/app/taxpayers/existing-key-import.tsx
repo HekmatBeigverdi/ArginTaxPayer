@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import OperationMessageBox from "./operation-message-box";
 import SearchableSelect from "../components/searchable-select";
+import { createStoredZip } from "../../lib/stored-zip.mjs";
 
 type Memory = { id: string; memoryIdentifier: string; status: number };
 type State = { storageReady: boolean; configured: boolean; freshLogin: boolean; operationId: string | null;
@@ -21,13 +22,15 @@ function message(code: string, status: number) {
 export default function ExistingKeyImport({ taxpayerId, memories, loadingMemories, onLoadingChange, hideMemorySelector = false, allowExistingKeyEntry = false, initialPublicKey, onCompleted }:
   { taxpayerId: string; memories: Memory[]; loadingMemories: boolean; onLoadingChange?: (value: boolean) => void; hideMemorySelector?: boolean; allowExistingKeyEntry?: boolean; initialPublicKey?: string; onCompleted?: () => void }) {
   const [selected, setSelected] = useState('');
-  const memoryId = memories.some(m => m.id === selected) ? selected : memories[0]?.id ?? '';
+  const memory = memories.find(m => m.id === selected) ?? memories[0];
+  const memoryId = memory?.id ?? '';
   const endpoint = `/api/signing/${taxpayerId}/${memoryId}`;
   const [state, setState] = useState<State | null>(null);
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [readingFile, setReadingFile] = useState(false);
   const [consent, setConsent] = useState(false);
+  const [downloadKeys, setDownloadKeys] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const privateKey = useRef<HTMLTextAreaElement>(null);
@@ -59,7 +62,7 @@ export default function ExistingKeyImport({ taxpayerId, memories, loadingMemorie
     }
   }, [endpoint, memoryId, onLoadingChange]);
   useEffect(() => {
-    setState(null); setNotice(''); setConsent(false); operation.current = ''; clearSecrets();
+    setState(null); setNotice(''); setConsent(false); setDownloadKeys(false); operation.current = ''; clearSecrets();
     void reload();
     return () => { sequence.current++; clearSecrets(); };
   }, [reload, clearSecrets]);
@@ -106,8 +109,9 @@ export default function ExistingKeyImport({ taxpayerId, memories, loadingMemorie
     event.preventDefault();
     if (busy || loading || readingFile || !state?.configured || !state.freshLogin || !consent) return;
     setBusy(true); setError(''); setNotice('');
+    let privatePem = privateKey.current?.value ?? '';
     let payload = JSON.stringify({ operationId: operation.current,
-      privateKey: privateKey.current?.value ?? '', password: password.current?.value ?? '',
+      privateKey: privatePem, password: password.current?.value ?? '',
       publicKey: publicKey.current?.value ?? '', acceptServerCustody: consent });
     clearSecrets();
     try {
@@ -115,13 +119,32 @@ export default function ExistingKeyImport({ taxpayerId, memories, loadingMemorie
         headers: { 'Content-Type': 'application/json' }, body: payload, signal: AbortSignal.timeout(35000) });
       const data = await res.json();
       if (!res.ok) throw new Error(message(data.error, res.status));
+      let downloadNotice = "";
+      if (downloadKeys && memory) {
+        if (typeof data.publicKeyPem === "string" && /^[A-Za-z0-9]{1,64}$/.test(memory.memoryIdentifier)) {
+          try {
+            const zip = createStoredZip([["public.key", data.publicKeyPem], ["private.key", privatePem]]);
+            const url = URL.createObjectURL(new Blob([zip.buffer], { type: "application/zip" }));
+            const link = document.createElement("a");
+            link.href = url;
+            link.download = `signing-keys-${memory.memoryIdentifier}.zip`;
+            link.click();
+            window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+            downloadNotice = " دانلود بستهٔ کلید آغاز شد.";
+          } catch {
+            downloadNotice = " دانلود ZIP انجام نشد.";
+          }
+        } else {
+          downloadNotice = " دانلود ZIP انجام نشد.";
+        }
+      }
       setNotice('کلید با نگهداری رمزگذاری‌شده ثبت شد.' +
-        (data.publicKeyCompared ? ' کلید عمومی ارائه‌شده نیز تطابق دارد.' : '') + ' اتصال به سامانه مؤدیان هنوز بررسی نشده است.');
+        (data.publicKeyCompared ? ' کلید عمومی ارائه‌شده نیز تطابق دارد.' : '') + ' اتصال به سامانه مؤدیان هنوز بررسی نشده است.' + downloadNotice);
       await reload();
       onCompleted?.();
     } catch (ex) {
       setError(ex instanceof Error && ex.name !== 'TimeoutError' ? ex.message : message('', 503));
-    } finally { payload = ''; clearSecrets(); setBusy(false); }
+    } finally { payload = ''; privatePem = ''; clearSecrets(); setBusy(false); }
   }
 
   if (loadingMemories) return <p className="field-hint">در حال دریافت حافظه مالیاتی…</p>;
@@ -195,6 +218,8 @@ export default function ExistingKeyImport({ taxpayerId, memories, loadingMemorie
           dir="ltr" spellCheck={false} disabled={!canImport} /></label>
         <label className="signing-custody-consent"><input type="checkbox" checked={consent} disabled={!canImport}
           onChange={e => setConsent(e.target.checked)} />اجازه می‌دهم کلید خصوصی به‌صورت رمزگذاری‌شده در سامانه نگهداری شود.</label>
+        <label className="signing-custody-consent"><input type="checkbox" checked={downloadKeys} disabled={!canImport}
+          onChange={event => setDownloadKeys(event.target.checked)} />پس از ثبت، هر دو کلید همین حافظه را در یک ZIP دانلود کن.</label>
         <button type="submit" className="identity-primary" disabled={!canImport || !consent || readingFile}>
           {busy ? 'در حال ثبت کلید…' : 'ورود کلید موجود'}</button>
       </form>

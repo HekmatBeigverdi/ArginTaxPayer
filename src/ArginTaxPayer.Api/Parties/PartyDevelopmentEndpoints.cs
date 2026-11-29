@@ -11,6 +11,7 @@ public static class PartyDevelopmentEndpoints
         string? LastName, long ExpectedRevision = 0, bool Archive = false);
     public sealed record LegalEntityWrite(string? NationalIdentifier, string? RegisteredName,
         string? RegistrationNumber, long ExpectedRevision = 0, bool Archive = false);
+    public sealed record PartyArchiveWrite(long ExpectedRevision, bool? Archived);
     public sealed record DuplicateReviewWrite(Guid CandidatePartyId, Guid ExistingPartyId,
         PartyDuplicateDecision Decision, string? Reason);
 
@@ -124,6 +125,24 @@ public static class PartyDevelopmentEndpoints
             return Status(await svc.UpdateAsync(Token(http), customerId, partyId,
                 body.ExpectedRevision, body.NationalIdentifier, body.RegisteredName,
                 body.RegistrationNumber, body.Archive, ct));
+        });
+
+        group.MapPatch("/{partyId:guid}/archive-status", async (
+            Guid customerId, Guid partyId, [FromBody] PartyArchiveWrite body,
+            HttpContext http, PartyIdentityEditService service, CancellationToken ct) =>
+        {
+            if (!Local(http)) return Results.NotFound();
+            if (body.Archived is not { } archived) return Results.BadRequest();
+            return (await service.SetArchivedAsync(Token(http), customerId, partyId,
+                body.ExpectedRevision, archived, ct)) switch
+            {
+                PartyIdentityEditStatus.Unauthenticated => Results.Unauthorized(),
+                PartyIdentityEditStatus.Forbidden => Results.StatusCode(403),
+                PartyIdentityEditStatus.NotFound => Results.NotFound(),
+                PartyIdentityEditStatus.Invalid => Results.BadRequest(new { error = "invalid_archive_request" }),
+                PartyIdentityEditStatus.Conflict => Results.Conflict(new { error = "revision_or_shared_party_conflict" }),
+                _ => Results.Ok(new { archived })
+            };
         });
 
         group.MapPut("/{partyId:guid}/identity", async (

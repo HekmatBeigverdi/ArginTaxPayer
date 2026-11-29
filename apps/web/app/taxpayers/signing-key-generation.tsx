@@ -10,7 +10,8 @@ type State = { storageReady: boolean; configured: boolean; generationConfigured:
 export default function SigningKeyGeneration({ taxpayerId, memories, loadingMemories, hideMemorySelector = false, onCompleted }:
   { taxpayerId: string; memories: Memory[]; loadingMemories: boolean; hideMemorySelector?: boolean; onCompleted?: () => void }) {
   const [selected, setSelected] = useState("");
-  const memoryId = memories.some(item => item.id === selected) ? selected : memories[0]?.id ?? "";
+  const memory = memories.find(item => item.id === selected) ?? memories[0];
+  const memoryId = memory?.id ?? "";
   const [state, setState] = useState<State | null>(null);
   const [consent, setConsent] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -36,7 +37,7 @@ export default function SigningKeyGeneration({ taxpayerId, memories, loadingMemo
   }, [taxpayerId, memoryId, refreshVersion]);
 
   async function generate() {
-    if (busy || !state?.storageReady || !state?.generationConfigured || !state.freshLogin || !consent || !memoryId ||
+    if (!memory || busy || !state?.storageReady || !state?.generationConfigured || !state.freshLogin || !consent || !memoryId ||
       state.hasKey && !state.replacementApproved) return;
     setBusy(true); setError(""); setNotice("");
     try {
@@ -63,7 +64,10 @@ export default function SigningKeyGeneration({ taxpayerId, memories, loadingMemo
         const blob = await response.blob();
         const url = URL.createObjectURL(blob);
         const link = document.createElement("a");
-        link.href = url; link.download = response.headers.get("content-disposition")?.match(/filename="?([^";]+)"?/i)?.[1] || "signing-keys.zip";
+        link.href = url;
+        link.download = /^[A-Za-z0-9]{1,64}$/.test(memory.memoryIdentifier)
+          ? `signing-keys-${memory.memoryIdentifier}.zip`
+          : "signing-keys.zip";
         document.body.appendChild(link);
         link.click();
         link.remove();

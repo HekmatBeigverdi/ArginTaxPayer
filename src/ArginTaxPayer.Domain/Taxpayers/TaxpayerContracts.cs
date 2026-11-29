@@ -50,6 +50,7 @@ public static class TaxpayerLifecyclePolicy
             (TaxpayerStatus.Suspended, TaxpayerStatus.Active) => true,
             (TaxpayerStatus.Active, TaxpayerStatus.Archived) => true,
             (TaxpayerStatus.Suspended, TaxpayerStatus.Archived) => true,
+            (TaxpayerStatus.Archived, TaxpayerStatus.Active) => true,
             _ => false
         };
 

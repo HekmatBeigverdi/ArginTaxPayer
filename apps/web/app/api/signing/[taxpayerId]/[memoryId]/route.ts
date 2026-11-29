@@ -53,7 +53,11 @@ async function proxy(req: NextRequest, context: Context, method: 'GET' | 'POST')
     const key = data.publicKey;
     if (!key || !uuid.test(key.keyVersionId) || !fingerprint(key.fingerprintSha256))
       return fail(502, 'invalid_response');
+    const publicKeyPem = typeof key.pem === "string" && key.pem.length <= 2048 &&
+      /^-----BEGIN PUBLIC KEY-----\r?\n[A-Za-z0-9+/=\r\n]+-----END PUBLIC KEY-----\r?\n?$/.test(key.pem)
+      ? key.pem : null;
     return response(upstream.status, { keyVersionId: key.keyVersionId,
+      ...(publicKeyPem ? { publicKeyPem } : {}),
       fingerprintSha256: fingerprint(key.fingerprintSha256), publicKeyCompared: data.publicKeyCompared === true,
       portalVerified: false });
   } catch (error) {

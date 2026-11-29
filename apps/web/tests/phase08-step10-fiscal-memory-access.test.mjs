@@ -14,10 +14,10 @@ test("initial fiscal memory list and register use the same live taxpayer authori
   assert.doesNotMatch(list,/AuthenticateLevel1Async/);
 });
 
-test("registration checks the persisted environment and approval policy before staging a candidate",()=>{
+test("registration checks the environment without changing the existing Production binding",()=>{
   assert.match(service,/Where\(x => x\.TaxpayerId == taxpayerId/);
   assert.match(service,/FiscalMemoryOnboardingPolicy\.CanRegisterEnvironment/);
-  assert.match(service,/MayStageBoundProductionCandidateAsync/);
+  assert.doesNotMatch(service,/AnnualSubscriptionBindings/);
   assert.match(service,/RequiresApprovedBindingReview/);
   assert.match(proxy,/parts\[1\] === "memories"/);
 });

@@ -3219,9 +3219,7 @@ namespace ArginTaxPayer.Infrastructure.Persistence.Migrations
                         .HasDatabaseName("ux_fiscal_memories_identifier");
 
                     b.HasIndex("TaxpayerId")
-                        .IsUnique()
-                        .HasDatabaseName("ux_fiscal_memories_active_taxpayer")
-                        .HasFilter("status = 2");
+                        .HasDatabaseName("ix_fiscal_memories_taxpayer");
 
                     b.ToTable("fiscal_memories", null, t =>
                         {

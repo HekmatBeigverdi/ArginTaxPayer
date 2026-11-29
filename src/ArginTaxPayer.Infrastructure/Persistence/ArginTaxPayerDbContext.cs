@@ -489,8 +489,7 @@ public sealed class ArginTaxPayerDbContext(DbContextOptions<ArginTaxPayerDbConte
             .OnDelete(DeleteBehavior.Restrict);
         memories.HasIndex(x => x.MemoryIdentifier).IsUnique()
             .HasDatabaseName("ux_fiscal_memories_identifier");
-        memories.HasIndex(x => x.TaxpayerId).IsUnique()
-            .HasFilter("status = 2").HasDatabaseName("ux_fiscal_memories_active_taxpayer");
+        memories.HasIndex(x => x.TaxpayerId).HasDatabaseName("ix_fiscal_memories_taxpayer");
 
         var changes = modelBuilder.Entity<TaxpayerProfileChange>();
         changes.ToTable("taxpayer_profile_changes");

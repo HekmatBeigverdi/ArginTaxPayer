@@ -25,10 +25,10 @@ const activationLabels: Record<number,string> = {1:"در انتظار بررسی
 export default function TaxpayerConnectionPanel({ taxpayerId, memories, loadingMemories, onLoadingChange, isLevel1 = false, onMemoriesChanged, memoryRegistration, preparedKey }: {
   taxpayerId: string; memories: Memory[]; loadingMemories: boolean; onLoadingChange?: (value: boolean) => void;
   isLevel1?: boolean; onMemoriesChanged?: () => Promise<void>;
-  memoryRegistration?: (publicKey?: string) => ReactNode;
+  memoryRegistration?: (onRegistered: (memoryId: string) => void, publicKey?: string) => ReactNode;
   preparedKey?: { memoryId: string; publicKey: string } | null;
 }) {
-  const [method,setMethod] = useState<"existing"|"generate">("existing");
+  const [setupMode, setSetupMode] = useState<{ memoryId: string; method: "existing" | "generate" } | null>(null);
   // A UI tab is a display filter only; persisted bindings select every authority operation.
   const [environment,setEnvironment] = useState<"production"|"sandbox">("production");
   const [selection,setSelection] = useState("");
@@ -38,24 +38,27 @@ export default function TaxpayerConnectionPanel({ taxpayerId, memories, loadingM
   const available = environment==="production" ? productionSelectableMemories : classifiedSandboxMemories;
   const selected = environment==="production" ? selection : sandboxSelection;
   const selectedMemoryId = available.some(m=>m.id===selected) ? selected : available[0]?.id ?? "";
+  const method = setupMode?.memoryId === selectedMemoryId ? setupMode.method : "existing";
   const currentMemory = available.find(m=>m.id===selectedMemoryId);
   const chosen = currentMemory ? [currentMemory] : [];
   const [managing,setManaging] = useState(false);
   const [source,setSource] = useState<""|"legacy"|"registered">("");
   const [testedMemoryId,setTestedMemoryId] = useState("");
-  const [status,setStatus] = useState<KeyStatus|null>(null);
+  const [keyStatus, setKeyStatus] = useState<{ memoryId: string; data: KeyStatus } | null>(null);
+  const status = keyStatus?.memoryId === selectedMemoryId ? keyStatus.data : null;
   const [statusError,setStatusError] = useState("");
   const [reading,setReading] = useState(false);
   const [revision,setRevision] = useState(0);
   const [legacy,setLegacy] = useState<Legacy|null>(null);
   const [legacyReading,setLegacyReading] = useState(true);
   const [legacyError,setLegacyError] = useState("");
-  const [onboardingMethod, setOnboardingMethod] = useState<"existing" | "generate" | null>(null);
+  const [addingMemory, setAddingMemory] = useState(false);
+  const [onboardingMethod, setOnboardingMethod] = useState<"existing" | "prepare" | "zip" | null>(null);
   const entry = useRef<HTMLDivElement>(null);
   const refresh = useCallback(()=>{setRevision(v=>v+1);setTestedMemoryId("");},[]);
   const changed = async()=>{await onMemoriesChanged?.();refresh();};
 
-  useEffect(()=>{setManaging(false);setSource("");setTestedMemoryId("");setMethod("existing");},[taxpayerId,selectedMemoryId,environment]);
+  useEffect(()=>{setManaging(false);setSource("");setTestedMemoryId("");},[taxpayerId,selectedMemoryId,environment]);
   useEffect(()=>{
     if(!managing)return;
     entry.current?.scrollIntoView({block:"start",behavior:"smooth"});
@@ -71,16 +74,16 @@ export default function TaxpayerConnectionPanel({ taxpayerId, memories, loadingM
     return()=>controller.abort();
   },[taxpayerId,revision]);
   useEffect(()=>{
-    const controller=new AbortController();setStatus(null);setStatusError("");
-    if(!selectedMemoryId){setReading(false);return()=>controller.abort();}
+    const controller=new AbortController();setKeyStatus(null);setStatusError("");
+    if(!selectedMemoryId || addingMemory){setReading(false);return()=>controller.abort();}
     setReading(true);
     void fetch(`/api/signing/${taxpayerId}/${selectedMemoryId}`,{credentials:"same-origin",cache:"no-store",signal:controller.signal})
       .then(async r=>{if(!r.ok)throw Error();return r.json();})
-      .then(data=>{if(!controller.signal.aborted)setStatus({...data,connectionHistory:projectConnectionHistory(data.connectionHistory)});})
+      .then(data=>{if(!controller.signal.aborted)setKeyStatus({memoryId:selectedMemoryId,data:{...data,connectionHistory:projectConnectionHistory(data.connectionHistory)}});})
       .catch(()=>{if(!controller.signal.aborted)setStatusError("وضعیت کلید دریافت نشد؛ بازخوانی کنید.");})
       .finally(()=>{if(!controller.signal.aborted)setReading(false);});
     return()=>controller.abort();
-  },[taxpayerId,selectedMemoryId,revision]);
+  },[taxpayerId,selectedMemoryId,revision,addingMemory]);
 
   const choice = sandboxSourceChoice(legacy,currentMemory?{memoryIdentifier:currentMemory.memoryIdentifier,hasKey:status?.hasKey}:null,environment==="sandbox"?2:1);
   const useLegacy = environment==="sandbox" && (choice==="legacy" || (choice==="choice"||choice==="separate")&&source==="legacy" || !legacy && !currentMemory);
@@ -88,7 +91,15 @@ export default function TaxpayerConnectionPanel({ taxpayerId, memories, loadingM
     currentMemory?.lastConnectionTestSucceeded??null,currentMemory?.lastConnectionTestAtUtc??null);
   const view = getConnectionPresentation(status?.hasKey===true,summaryHistory);
   const setupOpen = managing || status!==null && !status.hasKey;
-  const openEntry = ()=>{setMethod("existing");setManaging(true);setTestedMemoryId("");};
+  const selectMethod = (method: "existing" | "generate") => setSetupMode({ memoryId: selectedMemoryId, method });
+  const openEntry = ()=>{selectMethod("existing");setManaging(true);setTestedMemoryId("");};
+  const onRegistered = (memoryId: string) => {
+    setSelection(memoryId);
+    setSetupMode({ memoryId, method: onboardingMethod === "zip" ? "generate" : "existing" });
+    setAddingMemory(false);
+    setOnboardingMethod(null);
+    refresh();
+  };
 
   return <div className="taxpayer-connection-workspace" dir="rtl">
     <div className="signing-panel-heading"><div><h2>حافظه مالیاتی و اتصال</h2>
@@ -97,9 +108,9 @@ export default function TaxpayerConnectionPanel({ taxpayerId, memories, loadingM
         onClick={()=>{refresh();void onMemoriesChanged?.();}}>بازخوانی وضعیت</button></div>
     <div className="signing-method-tabs" role="tablist" aria-label="محیط حافظه مالیاتی">
       <button type="button" role="tab" id="taxpayer-production-tab" aria-controls="taxpayer-production-connection"
-        aria-selected={environment==="production"} onClick={()=>setEnvironment("production")}>واقعی (Production)</button>
+        aria-selected={environment==="production"} onClick={()=>{setEnvironment("production");setAddingMemory(false);}}>واقعی (Production)</button>
       <button type="button" role="tab" id="taxpayer-sandbox-tab" aria-controls="taxpayer-sandbox-connection"
-        aria-selected={environment==="sandbox"} onClick={()=>setEnvironment("sandbox")}>آزمایشی (Sandbox)</button>
+        aria-selected={environment==="sandbox"} onClick={()=>{setEnvironment("sandbox");setAddingMemory(false);}}>آزمایشی (Sandbox)</button>
     </div>
     <div role="tabpanel" id={environment==="production"?"taxpayer-production-connection":"taxpayer-sandbox-connection"}
       aria-labelledby={environment==="production"?"taxpayer-production-tab":"taxpayer-sandbox-tab"}>
@@ -116,21 +127,31 @@ export default function TaxpayerConnectionPanel({ taxpayerId, memories, loadingM
         </select></label></div>}
       {environment==="sandbox"&&(legacyError||choice==="loading"&&statusError) ? <p role="alert">{legacyError||statusError}</p> : environment==="sandbox"&&(legacyReading||choice==="loading") ? <p role="status">در حال دریافت وضعیت حافظهٔ آزمایشی…</p> : (choice==="choice"||choice==="separate")&&!source ? <p role="status">پیکربندی مورد نظر را برای نمایش وضعیت و آزمون انتخاب کنید.</p> : useLegacy ?
         <SandboxFiscalMemoryPanel key={taxpayerId} taxpayerId={taxpayerId}/> : <>
-        {!currentMemory ? <div className="connection-empty">
+        {environment === "production" && currentMemory && memoryRegistration && <div className="connection-actions">
+          <button type="button" className="identity-secondary" onClick={() => {
+            setAddingMemory(value => !value);
+            setOnboardingMethod(null);
+            setManaging(false);
+          }}>{addingMemory ? "بازگشت به حافظه‌های ثبت‌شده" : "افزودن حافظهٔ جدید"}</button>
+        </div>}
+        {!currentMemory || environment === "production" && addingMemory ? <div className="connection-empty">
           {loadingMemories ? <p role="status">در حال دریافت وضعیت حافظه…</p> :
             environment === "production" && memoryRegistration ? <>
-              <h3>چطور می‌خواهید حافظهٔ مالیاتی را وصل کنید؟</h3>
+              <h3>راه‌اندازی حافظهٔ جدید Production</h3>
               <div className="signing-method-tabs" role="group" aria-label="روش راه‌اندازی حافظه مالیاتی">
                 <button type="button" aria-pressed={onboardingMethod === "existing"}
-                  onClick={() => setOnboardingMethod("existing")}>کد حافظه و کلید خصوصی دارم</button>
-                <button type="button" aria-pressed={onboardingMethod === "generate"}
-                  onClick={() => setOnboardingMethod("generate")}>می‌خواهم حافظهٔ جدید راه‌اندازی کنم</button>
+                  onClick={() => setOnboardingMethod("existing")}>ورود کلید خصوصی برای کد جدید</button>
+                <button type="button" aria-pressed={onboardingMethod === "zip"}
+                  onClick={() => setOnboardingMethod("zip")}>ساخت و دانلود ZIP برای کد جدید</button>
+                <button type="button" aria-pressed={onboardingMethod === "prepare"}
+                  onClick={() => setOnboardingMethod("prepare")}>هنوز کد حافظه ندارم</button>
               </div>
-              {onboardingMethod === "existing" && <>
-                <p>کد حافظه را ثبت کنید. سپس کلید خصوصی همان حافظه را وارد کنید و اتصال را آزمایش کنید.</p>
-                {memoryRegistration()}
+              {(onboardingMethod === "existing" || onboardingMethod === "zip") && <>
+                <p>کد حافظهٔ جدید را وارد کنید تا {onboardingMethod === "zip" ? "بستهٔ کلید برای همین کد ساخته شود." : "کلید خصوصی برای همین کد ثبت شود."}</p>
+                {memoryRegistration(onRegistered)}
               </>}
-              {onboardingMethod === "generate" && <ProductionKeyPreparation registration={memoryRegistration}/>}
+              {onboardingMethod === "prepare" && <ProductionKeyPreparation
+                registration={publicKey => memoryRegistration(onRegistered, publicKey)}/>}
             </> : <p>در این محیط حافظه‌ای برای تنظیم انتخاب نشده است.</p>}
         </div> : <article className="connection-card" aria-label="وضعیت اتصال حافظه انتخاب‌شده">
           {statusError&&<OperationMessageBox kind="error" title="دریافت وضعیت انجام نشد">{statusError}</OperationMessageBox>}
@@ -143,12 +164,12 @@ export default function TaxpayerConnectionPanel({ taxpayerId, memories, loadingM
             <button type="button" className="identity-secondary" onClick={openEntry}>مدیریت تنظیمات</button>
             {(view.needsKeyAction||status.recoveryAvailable)&&<button type="button" className="identity-primary" onClick={openEntry}>بررسی و بازیابی کلید</button>}
           </div>}
-          {setupOpen&&<div className="connection-setup" ref={entry}>
-            <div className="signing-panel-heading"><h3>{status?.hasKey?"مدیریت کلید همین حافظه":"تنظیم کلید حافظه"}</h3>
+          {(setupOpen || method === "generate" && status === null && !statusError) && <div className="connection-setup" ref={entry}>
+            <div className="signing-panel-heading"><h3>تنظیم کلید حافظهٔ <bdi dir="ltr">{currentMemory.memoryIdentifier}</bdi></h3>
               {status?.hasKey&&<button type="button" className="identity-secondary" onClick={()=>setManaging(false)}>بستن تنظیمات</button>}</div>
             <div className="signing-method-tabs" role="tablist" aria-label="روش تنظیم کلید">
-              <button type="button" role="tab" aria-selected={method === "existing"} onClick={()=>setMethod("existing")}>ورود کلید موجود</button>
-              <button type="button" role="tab" aria-selected={method === "generate"} onClick={()=>setMethod("generate")}>ساخت کلید جدید</button>
+              <button type="button" role="tab" aria-selected={method === "existing"} onClick={()=>selectMethod("existing")}>ورود کلید موجود</button>
+              <button type="button" role="tab" aria-selected={method === "generate"} onClick={()=>selectMethod("generate")}>ساخت کلید جدید</button>
             </div>
             {method === "existing" && <ExistingKeyImport key={taxpayerId+":"+selectedMemoryId} taxpayerId={taxpayerId}
               memories={chosen} loadingMemories={loadingMemories} onLoadingChange={onLoadingChange} hideMemorySelector
