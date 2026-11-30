@@ -70,6 +70,12 @@ AND NOT EXISTS (
  WHERE c.id IN (r.predecessor_invoice_id,r.successor_invoice_id)
   AND r.customer_user_id=c.customer_user_id AND r.taxpayer_id=c.taxpayer_id
  UNION ALL
+ SELECT 1 FROM invoice_business_serials serial
+ JOIN invoice_business_serial_retries retry
+  ON retry.taxpayer_id=serial.taxpayer_id AND retry.persian_year=serial.persian_year
+  AND retry.serial=serial.serial
+ WHERE serial.workspace_id=c.id AND serial.taxpayer_id=c.taxpayer_id
+ UNION ALL
  SELECT 1 FROM invoice_dispatch_operations op
  JOIN invoice_entry_workspaces retry ON retry.customer_user_id=op.customer_user_id
   AND retry.taxpayer_id=op.taxpayer_id

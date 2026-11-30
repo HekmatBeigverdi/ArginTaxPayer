@@ -83,6 +83,31 @@ SELECT serial FROM linked UNION ALL SELECT serial FROM reserved
         return value is null or DBNull ? null : Convert.ToInt64(value);
     }
 
+    internal static async Task ReleaseAsync(DbConnection connection, DbTransaction transaction,
+        Guid taxpayerId, Guid workspaceId, CancellationToken ct)
+    {
+        await using var lockCommand = connection.CreateCommand();
+        lockCommand.Transaction = transaction;
+        lockCommand.CommandText = """
+SELECT pg_advisory_xact_lock(hashtextextended(@taxpayer::text || ':' || persian_year::text, 0))
+FROM invoice_business_serials
+WHERE taxpayer_id=@taxpayer AND workspace_id=@workspace
+""";
+        Add(lockCommand, "taxpayer", taxpayerId);
+        Add(lockCommand, "workspace", workspaceId);
+        await lockCommand.ExecuteScalarAsync(ct);
+
+        await using var deleteCommand = connection.CreateCommand();
+        deleteCommand.Transaction = transaction;
+        deleteCommand.CommandText = """
+DELETE FROM invoice_business_serials
+WHERE taxpayer_id=@taxpayer AND workspace_id=@workspace
+""";
+        Add(deleteCommand, "taxpayer", taxpayerId);
+        Add(deleteCommand, "workspace", workspaceId);
+        await deleteCommand.ExecuteNonQueryAsync(ct);
+    }
+
     public static async Task<long?> NextAsync(DbConnection connection, Guid taxpayerId,
         DateTime issueDateUtc, CancellationToken ct)
     {
