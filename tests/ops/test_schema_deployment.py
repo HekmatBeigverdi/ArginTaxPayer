@@ -300,6 +300,13 @@ class SchemaDeploymentTests(unittest.TestCase):
             '20261129130000_AllowMultipleActiveFiscalMemories',
         )
 
+    def test_deleted_invoice_serial_release_requires_current_baseline_and_exact_approval(self):
+        self.assert_reviewed_delta(
+            [h.INVOICE_DELETION_MIGRATION, h.INVOICE_RETRY_SERIAL_MIGRATION,
+             h.MULTIPLE_FISCAL_MEMORIES_MIGRATION],
+            '20261130100000_ReleaseDeletedInvoiceBusinessSerials',
+        )
+
     def assert_reviewed_delta(self, baseline_suffix, candidate):
         self.expected = self.expected + list(h.RECOVERY_RELEASE_MIGRATIONS) + baseline_suffix
         manifest = self.release / 'api/schema/migrations.json'

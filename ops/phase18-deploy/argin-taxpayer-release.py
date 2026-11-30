@@ -409,6 +409,7 @@ RECOVERY_RELEASE_MIGRATIONS = (
 INVOICE_DELETION_MIGRATION = '20261123140000_AddInvoiceDeletionMarkers'
 INVOICE_RETRY_SERIAL_MIGRATION = '20261127100000_PreserveRejectedInvoiceBusinessSerial'
 MULTIPLE_FISCAL_MEMORIES_MIGRATION = '20261129130000_AllowMultipleActiveFiscalMemories'
+DELETED_INVOICE_SERIAL_RELEASE_MIGRATION = '20261130100000_ReleaseDeletedInvoiceBusinessSerials'
 
 
 def read_regular_file(path, max_bytes, owner_uid, mode):
@@ -649,7 +650,10 @@ def migrate_release(release, database=None, stop=stop_services, restart=restart_
         prior_approved_delta = list(RECOVERY_RELEASE_MIGRATIONS)
         deletion_baseline = prior_approved_delta + [INVOICE_DELETION_MIGRATION]
         retry_serial_baseline = deletion_baseline + [INVOICE_RETRY_SERIAL_MIGRATION]
-        if baseline[-len(retry_serial_baseline):] == retry_serial_baseline:
+        multiple_memories_baseline = retry_serial_baseline + [MULTIPLE_FISCAL_MEMORIES_MIGRATION]
+        if baseline[-len(multiple_memories_baseline):] == multiple_memories_baseline:
+            approved_delta = [DELETED_INVOICE_SERIAL_RELEASE_MIGRATION]
+        elif baseline[-len(retry_serial_baseline):] == retry_serial_baseline:
             approved_delta = [MULTIPLE_FISCAL_MEMORIES_MIGRATION]
         elif baseline[-len(deletion_baseline):] == deletion_baseline:
             approved_delta = [INVOICE_RETRY_SERIAL_MIGRATION]
