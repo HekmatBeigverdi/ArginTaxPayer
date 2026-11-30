@@ -127,6 +127,8 @@ WHERE id=@id AND customer_user_id=@owner AND taxpayer_id=@taxpayer FOR UPDATE
                 await workspaces.ExecuteUpdateAsync(set => set
                     .SetProperty(w => w.DeletedAtUtc, deletedAt)
                     .SetProperty(w => w.Revision, w => w.Revision + 1), ct);
+                await InvoiceBusinessSerialSequence.ReleaseAsync(connection, transaction,
+                    taxpayerId, invoiceId, ct);
                 await tx.CommitAsync(ct);
                 return InvoiceApiDecision.Success;
             });
