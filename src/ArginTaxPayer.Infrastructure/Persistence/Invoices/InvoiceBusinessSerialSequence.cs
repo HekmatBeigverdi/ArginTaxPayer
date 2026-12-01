@@ -44,9 +44,13 @@ RETURNING serial
         DbTransaction transaction, Guid taxpayerId, Guid workspaceId,
         DateTime issueDateUtc, long? requested, CancellationToken ct)
     {
+        await using var tableCheck = connection.CreateCommand();
+        tableCheck.Transaction = transaction;
+        tableCheck.CommandText = "SELECT to_regclass('public.invoice_business_serial_retries') IS NOT NULL";
+        var retriesTableExists = (bool)(await tableCheck.ExecuteScalarAsync(ct) ?? false);
         await using var command = connection.CreateCommand();
         command.Transaction = transaction;
-        command.CommandText = """
+        command.CommandText = retriesTableExists ? """
 WITH linked AS (
  SELECT serial FROM invoice_business_serial_retries
  WHERE workspace_id=@workspace AND taxpayer_id=@taxpayer
@@ -74,6 +78,30 @@ WHERE invoice_business_serials.taxpayer_id=EXCLUDED.taxpayer_id
 RETURNING serial
 )
 SELECT serial FROM linked UNION ALL SELECT serial FROM reserved
+""" : """
+WITH issue_year AS (
+ SELECT phase08_persian_year_for_issue(@issue_date) AS year
+), locked AS (
+ SELECT pg_advisory_xact_lock(hashtextextended(@taxpayer::text || ':' || year::text, 0))
+ FROM issue_year
+), wanted AS (
+ SELECT year, COALESCE(@requested,
+   (SELECT serial FROM invoice_business_serials s WHERE s.workspace_id=@workspace
+      AND s.taxpayer_id=@taxpayer AND s.persian_year=year),
+   (SELECT COALESCE(MAX(serial),0)+1 FROM invoice_business_serials s
+    WHERE s.taxpayer_id=@taxpayer AND s.persian_year=year AND s.workspace_id<>@workspace)) AS serial
+ FROM issue_year, locked
+), reserved AS (
+INSERT INTO invoice_business_serials(taxpayer_id,persian_year,serial,workspace_id,assigned_at_utc)
+SELECT @taxpayer,year,serial,@workspace,now() FROM wanted
+ON CONFLICT(workspace_id) DO UPDATE SET
+ taxpayer_id=EXCLUDED.taxpayer_id,persian_year=EXCLUDED.persian_year,
+ serial=EXCLUDED.serial,assigned_at_utc=now()
+WHERE invoice_business_serials.taxpayer_id=EXCLUDED.taxpayer_id
+ AND invoice_business_serials.persian_year=EXCLUDED.persian_year
+RETURNING serial
+)
+SELECT serial FROM reserved
 """;
         Add(command,"taxpayer",taxpayerId);
         Add(command,"workspace",workspaceId);

@@ -4,10 +4,11 @@ namespace ArginTaxPayer.Infrastructure.Persistence.Invoices;
 
 internal static class InvoiceDeletionEligibility
 {
-    internal static Task<Guid[]> ReadAsync(ArginTaxPayerDbContext db, Guid[] ids,
-        Guid[] owners, Guid[] taxpayers, CancellationToken ct) =>
-        ids.Length == 0 ? Task.FromResult(Array.Empty<Guid>()) :
-        db.Database.SqlQuery<Guid>($"""
+    internal static async Task<Guid[]> ReadAsync(ArginTaxPayerDbContext db, Guid[] ids,
+        Guid[] owners, Guid[] taxpayers, CancellationToken ct)
+    {
+        if (ids.Length == 0) return Array.Empty<Guid>();
+        return await db.Database.SqlQuery<Guid>($"""
 WITH candidates AS (
  SELECT id, customer_user_id, taxpayer_id FROM invoice_documents
  WHERE id=ANY({ids}) AND customer_user_id=ANY({owners}) AND taxpayer_id=ANY({taxpayers})
@@ -70,12 +71,6 @@ AND NOT EXISTS (
  WHERE c.id IN (r.predecessor_invoice_id,r.successor_invoice_id)
   AND r.customer_user_id=c.customer_user_id AND r.taxpayer_id=c.taxpayer_id
  UNION ALL
- SELECT 1 FROM invoice_business_serials serial
- JOIN invoice_business_serial_retries retry
-  ON retry.taxpayer_id=serial.taxpayer_id AND retry.persian_year=serial.persian_year
-  AND retry.serial=serial.serial
- WHERE serial.workspace_id=c.id AND serial.taxpayer_id=c.taxpayer_id
- UNION ALL
  SELECT 1 FROM invoice_dispatch_operations op
  JOIN invoice_entry_workspaces retry ON retry.customer_user_id=op.customer_user_id
   AND retry.taxpayer_id=op.taxpayer_id
@@ -102,4 +97,5 @@ AND NOT EXISTS (
 AND COALESCE(split_part(w.draft_json->>'BulkImportKey',':',1),'')
  NOT IN ('sandbox-correction','production-resubmission')
 """).ToArrayAsync(ct);
+    }
 }
