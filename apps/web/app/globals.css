@@ -827,6 +827,7 @@ body{font-family:"Vazirmatn",Tahoma,Arial,sans-serif;background:var(--argin-page
 .invoice-register__table-wrap > .console-table > :is(thead,tbody) > tr > :is(th,td){text-align:center}
 .console-page .invoice-register .console-table th{background:#eef4f6;color:#476176;font-size:12px;font-weight:750}
 .console-page .invoice-register .console-table td.invoice-register__description-cell{white-space:normal;vertical-align:top;min-width:0}
+.console-page .invoice-register .invoice-entry-items td>input{box-sizing:border-box;display:block;max-width:100%}
 .console-page .invoice-register__sstid-status{display:flex;align-items:center;justify-content:flex-start;gap:5px;max-width:100%;margin-top:4px;padding:3px 6px;border-radius:5px;font-size:10px;line-height:1.4;white-space:normal;overflow-wrap:anywhere}
 .console-page .invoice-register__sstid-status--ready{color:#216147;background:#edf8f1;border:1px solid #c7e5d2}
 .console-page .invoice-register__sstid-status--ready span{font-weight:700;letter-spacing:.02em}
