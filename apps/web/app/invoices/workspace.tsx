@@ -24,7 +24,7 @@ import InvoicePrintAction from "./invoice-print-action";
 import InvoiceImportPanel, {type ImportValues} from "./invoice-import-panel";
 import BulkInvoiceImportPanel from "./bulk-invoice-import-panel";
 import {normalizeInvoiceIdentifier} from "./invoice-identifier-digits.mjs";
-import {invoicePreview} from "./invoice-financial-preview.mjs";
+import {discountFromUnitPrice, invoicePreview} from "./invoice-financial-preview.mjs";
 
 type Taxpayer = {
   id: string;
@@ -121,7 +121,7 @@ type Row = {
   quantity: string;
   unitPrice: string;
   discount: string;
-  rowDiscount: string;
+  rowDiscount?: string;
   vatRate: string;
 };
 
@@ -194,6 +194,7 @@ type SavedEntryLine = {
   quantity: number;
   unitPriceRial: number;
   discountPerUnitRial: number;
+  rowDiscountRial?: number | null;
   vatRatePercent: number | null;
 };
 
@@ -321,6 +322,34 @@ const formatAmountInput = (value: string) => {
   const grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
   return fraction.length ? `${grouped}.${fraction.join("")}` : grouped;
 };
+const decimalAmount = (value: string) => {
+  const cleaned = value.replaceAll(",", "").trim();
+  const normalized = cleaned.replace(/^0+(?=\d)/, "").replace(/^\./, "0.").replace(/\.$/, "");
+  return normalized || "0";
+};
+const decimalText = (value: number) => value.toLocaleString("en-US", {
+  useGrouping:false, maximumFractionDigits:20
+});
+const previewLine = (row: Row) => ({
+  quantity:decimalAmount(row.quantity),
+  unitPrice:decimalAmount(row.unitPrice),
+  discount:decimalAmount(row.discount),
+  rowDiscount:row.rowDiscount == null ? undefined : decimalAmount(row.rowDiscount),
+  vatRate:decimalAmount(row.vatRate)
+});
+const rowDiscountInput = (row: Row) => {
+  if (row.rowDiscount != null) return row.rowDiscount;
+  try {
+    return formatAmountInput(String(discountFromUnitPrice(
+      decimalAmount(row.quantity), decimalAmount(row.discount))));
+  } catch { return ""; }
+};
+const effectiveUnitDiscount = (row: Row) =>
+  row.rowDiscount == null ? amount(row.discount) :
+    Number(row.quantity) > 0 ? Math.trunc(amount(row.rowDiscount)) / Number(row.quantity) : 0;
+const explicitRowDiscount = (row: Row) =>
+  row.rowDiscount == null ? null : Math.trunc(amount(row.rowDiscount));
+
 const monetaryConditionalFields = new Set(["goldConstructionFeeRial","goldSellerProfitRial","goldCommissionRial","goldTotalFeeProfitRial"]);
 
 export default function InvoiceEntryWorkspace({actorId, isAdmin}: {actorId: string; isAdmin: boolean}) {
@@ -773,9 +802,9 @@ export default function InvoiceEntryWorkspace({actorId, isAdmin}: {actorId: stri
         key:index+1,productId:line.catalogItemId ?? "",
         unitId:line.unitId ?? undefined,catalogCodeSnapshot:line.catalogCodeSnapshot ?? undefined,
          officialIdentifierSnapshot:line.officialIdentifierSnapshot ?? undefined,
-        name:line.description,quantity:String(line.quantity),
-        unitPrice:formatAmountInput(String(line.unitPriceRial)),discount:formatAmountInput(String(line.discountPerUnitRial)),
-        rowDiscount:formatAmountInput(String(line.quantity*line.discountPerUnitRial)),
+        name:line.description,quantity:decimalText(line.quantity),
+        unitPrice:formatAmountInput(decimalText(line.unitPriceRial)),discount:formatAmountInput(decimalText(line.discountPerUnitRial)),
+        rowDiscount:line.rowDiscountRial == null ? undefined : formatAmountInput(decimalText(line.rowDiscountRial)),
         vatRate:String(line.vatRatePercent ?? "")
       })));
       nextKey.current = saved.lines.length;
@@ -899,15 +928,13 @@ export default function InvoiceEntryWorkspace({actorId, isAdmin}: {actorId: stri
     }
     if(rows.some(r=>!r.name.trim() || !Number.isFinite(Number(r.quantity)) ||
         Number(r.quantity)<0 || amount(r.unitPrice)<0 ||
-        amount(r.discount)<0 || amount(r.discount)>amount(r.unitPrice) ||
-        amount(r.rowDiscount)<0 || amount(r.rowDiscount)>Number(r.quantity)*Math.max(0, amount(r.unitPrice)-amount(r.discount)) ||
         Number(r.vatRate)<0 || Number(r.vatRate)>=1000)) {
       setError("شرح یا مقادیر یکی از ردیف‌ها معتبر نیست.");return false;
     }
     if(persistedStep===2 && rows.some(r=>!/^\d{13}$/.test(r.officialIdentifierSnapshot??""))) {
       setError("شناسه رسمی هر کالا یا خدمت باید ۱۳ رقم باشد؛ اعتبار آن هنگام ارسال توسط سامانه مالیاتی بررسی می‌شود.");return false;
     }
-    try { invoicePreview(rows.map(row=>({...row,unitPrice:String(amount(row.unitPrice)),discount:String(amount(row.discount)+(Number(row.quantity)>0?amount(row.rowDiscount)/Number(row.quantity):0))}))); }
+    try { invoicePreview(rows.map(previewLine)); }
     catch { setError("مقادیر عددی ردیف‌ها یا دقت آن‌ها معتبر نیست."); return false; }
     if (persistedStep===2 && !buyerDetailsNotRequired && settlement===0) {
       setError("برای تکمیل مراحل، روش تسویه صورتحساب را انتخاب کنید.");return false;
@@ -975,7 +1002,8 @@ export default function InvoiceEntryWorkspace({actorId, isAdmin}: {actorId: stri
         catalogItemId:r.productId || null,unitId:r.unitId || null,
         description:r.name.trim(),
         quantity:Number(r.quantity),unitPriceRial:amount(r.unitPrice),
-        discountPerUnitRial:amount(r.discount)+(Number(r.quantity)>0?amount(r.rowDiscount)/Number(r.quantity):0),
+        discountPerUnitRial:effectiveUnitDiscount(r),
+        rowDiscountRial:explicitRowDiscount(r),
         vatRatePercent:r.vatRate==="" ? null : Number(r.vatRate),
         officialIdentifierSnapshot:r.officialIdentifierSnapshot??null
       }))
@@ -1016,7 +1044,7 @@ export default function InvoiceEntryWorkspace({actorId, isAdmin}: {actorId: stri
       unitId:item?.baseUnitId,catalogCodeSnapshot:item?.internalCode,
       officialIdentifierSnapshot:item?.officialCode ?? undefined,
       name: item?.title ?? "",
-      quantity:"1", unitPrice:"0", discount:"0", rowDiscount:"0",
+      quantity:"1", unitPrice:"0", discount:"0",
       vatRate:item?.vatRatePercent==null?"0":String(item.vatRatePercent)
     }));
   }
@@ -1024,30 +1052,19 @@ export default function InvoiceEntryWorkspace({actorId, isAdmin}: {actorId: stri
     setRows(current => current.concat(imported.map(value => ({
       key:++nextKey.current,productId:"",name:value.description,
       quantity:value.quantity,unitPrice:formatAmountInput(value.unitPrice),
-      discount:formatAmountInput(value.discount),
-      rowDiscount:formatAmountInput(String(Number(value.quantity)*amount(value.discount))),vatRate:value.vatRate
+      discount:formatAmountInput(value.discount),vatRate:value.vatRate
     }))));
     setNotice(imported.length+" ردیف از پیش‌نمایش به فرم اضافه شد؛ ذخیره پیش‌نویس هنوز انجام نشده است.");
   }
   function updateRow(key: number, changes: Partial<Row>) {
     setRows(current => current.map(row => {
       if (row.key !== key) return row;
-      const next = {...row,...changes};
-      if (Object.prototype.hasOwnProperty.call(changes,"rowDiscount")) {
-        const quantity = Number(next.quantity);
-        next.discount = quantity > 0 ? formatAmountInput(String(amount(next.rowDiscount) / quantity)) : "0";
-      } else if (["quantity","unitPrice","discount"].some(field =>
-        Object.prototype.hasOwnProperty.call(changes,field))) {
-        next.rowDiscount = formatAmountInput(String(Number(next.quantity) * amount(next.discount)));
-      }
-      return next;
+      return {...row,...changes,...(changes.discount !== undefined ? {rowDiscount:undefined} : {})};
     }));
   }
   const truncateRial = (value:number) => Math.trunc(value);
   const calculated = useMemo(() => {
-    try { return invoicePreview(rows.map(row=>({...row,unitPrice:String(amount(row.unitPrice)),
-      discount:String(amount(row.discount)+(Number(row.quantity)>0?amount(row.rowDiscount)/Number(row.quantity):0))
-    }))); }
+    try { return invoicePreview(rows.map(previewLine)); }
     catch { return {base:0,discount:0,vat:0,total:0}; }
   }, [rows]);
   const otherTax = truncateRial(amount(otherTaxInput));
@@ -1084,7 +1101,8 @@ export default function InvoiceEntryWorkspace({actorId, isAdmin}: {actorId: stri
       r.officialIdentifierSnapshot!==(editing.lines[i]?.officialIdentifierSnapshot??undefined) ||
       Number(r.quantity)!==editing.lines[i]?.quantity ||
       amount(r.unitPrice)!==editing.lines[i]?.unitPriceRial ||
-      amount(r.discount)+(Number(r.quantity)>0?amount(r.rowDiscount)/Number(r.quantity):0)!==editing.lines[i]?.discountPerUnitRial ||
+      r.rowDiscount==null && effectiveUnitDiscount(r)!==editing.lines[i]?.discountPerUnitRial ||
+      explicitRowDiscount(r)!==(editing.lines[i]?.rowDiscountRial??null) ||
       (r.vatRate===""?null:Number(r.vatRate))!==editing.lines[i]?.vatRatePercent ||
       (r.productId||null)!==editing.lines[i]?.catalogItemId) ||
     settlement===3 && amount(cashInput)!==(editing.cashAmountRial??0)
@@ -1642,14 +1660,14 @@ export default function InvoiceEntryWorkspace({actorId, isAdmin}: {actorId: stri
                         <small style={{display:"block",marginTop:4,fontSize:11,color:"#4d687b",whiteSpace:"nowrap",textAlign:"left",paddingInlineEnd:0}}>تخفیف کل</small>
                       </td>
                       <td style={{verticalAlign:"top"}}><input aria-label={"تخفیف واحد ردیف "+(index+1)} style={{width:"100%",minWidth:0}} dir="ltr" inputMode="decimal"
-                        value={row.discount} onChange={e=>updateRow(row.key,{discount:formatAmountInput(e.target.value)})}/>
+                        value={row.rowDiscount == null ? row.discount : formatAmountInput(decimalText(effectiveUnitDiscount(row)))} onChange={e=>updateRow(row.key,{discount:formatAmountInput(e.target.value)})}/>
                         <input aria-label={"تخفیف کل ردیف "+(index+1)} inputMode="decimal"
-                          dir="ltr" style={{width:"100%",minWidth:0,marginTop:4}} value={row.rowDiscount}
+                          dir="ltr" style={{width:"100%",minWidth:0,marginTop:4}} value={rowDiscountInput(row)}
                           onChange={e=>updateRow(row.key,{rowDiscount:formatAmountInput(e.target.value)})}/>
                       </td>
                       <td><input aria-label={"VAT ردیف "+(index+1)} style={{width:"100%",minWidth:0}} dir="ltr" inputMode="decimal"
                         value={row.vatRate} onChange={e=>updateRow(row.key,{vatRate:e.target.value})}/>
-                        <div dir="rtl" style={{marginTop:4,fontSize:11,color:"#4d687b",whiteSpace:"nowrap"}}>جمع کل: <bdi dir="ltr">{(()=>{try{return fmt(invoicePreview([{...row,unitPrice:String(amount(row.unitPrice)),discount:String(amount(row.discount)+(Number(row.quantity)>0?amount(row.rowDiscount)/Number(row.quantity):0))}]).total);}catch{return "—";}})()}</bdi> ریال</div></td>
+                        <div dir="rtl" style={{marginTop:4,fontSize:11,color:"#4d687b",whiteSpace:"nowrap"}}>جمع کل: <bdi dir="ltr">{(()=>{try{return fmt(invoicePreview([previewLine(row)]).total);}catch{return "—";}})()}</bdi> ریال</div></td>
                       <td><button type="button" aria-label={"حذف ردیف "+(index+1)} title="حذف ردیف"
                         className="console-row-action" style={{padding:"4px 7px"}} disabled={busy}
                         onClick={()=>setRows(current=>current.filter(x=>x.key!==row.key))}>×</button></td>

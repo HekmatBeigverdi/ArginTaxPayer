@@ -9,23 +9,26 @@ export function parseDecimal(text) {
 }
 function power(n){return 10n**BigInt(n);}
 function truncateRial(n,scale){return scale===0?n:n/power(scale);}
-function addValue(a,b){
- const scale=Math.max(a.scale,b.scale);
- return {n:a.n*power(scale-a.scale)+b.n*power(scale-b.scale),scale};
+export function discountFromUnitPrice(quantity, discount) {
+ const qty=parseDecimal(quantity), reduction=parseDecimal(discount);
+ return truncateRial(qty.n*reduction.n,qty.scale+reduction.scale);
 }
-function subtract(a,b){
- const scale=Math.max(a.scale,b.scale);
- return {n:a.n*power(scale-a.scale)-b.n*power(scale-b.scale),scale};
-}
-function multiply(a,b){return {n:a.n*b.n,scale:a.scale+b.scale};}
 export function invoicePreview(lines){
  let gross=0n,discount=0n,vat=0n;
  for(const line of lines){
   const qty=parseDecimal(line.quantity),price=parseDecimal(line.unitPrice),
-    reduction=parseDecimal(line.discount),rate=parseDecimal(line.vatRate||"0");
-  if(reduction.n*power(price.scale)>price.n*power(reduction.scale))throw Error("discount_exceeds_price");
-  const rowGross=truncateRial(multiply(qty,price).n,qty.scale+price.scale);
-  const rowDiscount=truncateRial(multiply(qty,reduction).n,qty.scale+reduction.scale);
+    rate=parseDecimal(line.vatRate||"0");
+  const rowGross=truncateRial(qty.n*price.n,qty.scale+price.scale);
+  let rowDiscount;
+  if(line.rowDiscount != null) {
+   const reduction=parseDecimal(line.rowDiscount);
+   rowDiscount=truncateRial(reduction.n,reduction.scale);
+  } else {
+   const reduction=parseDecimal(line.discount);
+   if(reduction.n*power(price.scale)>price.n*power(reduction.scale))throw Error("discount_exceeds_price");
+   rowDiscount=truncateRial(qty.n*reduction.n,qty.scale+reduction.scale);
+  }
+  if(rowDiscount>rowGross)throw Error("discount_exceeds_price");
   const net=rowGross-rowDiscount;
   const divisor=power(rate.scale+2);
   const rowVat=(net*rate.n)/divisor;

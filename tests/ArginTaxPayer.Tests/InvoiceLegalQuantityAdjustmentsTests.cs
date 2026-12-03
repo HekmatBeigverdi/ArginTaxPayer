@@ -23,7 +23,7 @@ public sealed class InvoiceLegalQuantityAdjustmentsTests
             // Connection-local tables prevent any changes to the user's invoice history.
             await db.Database.ExecuteSqlRawAsync("""
                 CREATE TEMP TABLE invoice_documents (
-                    id uuid,customer_user_id uuid,taxpayer_id uuid,snapshot_json jsonb);
+                    id uuid,customer_user_id uuid,taxpayer_id uuid,snapshot_json jsonb,deleted_at_utc timestamptz);
                 CREATE TEMP TABLE sandbox_invoice_legal_relations (
                     predecessor_invoice_id uuid,successor_invoice_id uuid,customer_user_id uuid,
                     taxpayer_id uuid,subject int,state int);
@@ -34,13 +34,14 @@ public sealed class InvoiceLegalQuantityAdjustmentsTests
             var taxpayer = Guid.NewGuid();
             var original = Guid.NewGuid();
             var returned = Guid.NewGuid();
-            var line = new InvoiceEntryLine(Guid.NewGuid(), "کاغذ A4", 3, 100000, 0, 0,
-                Guid.NewGuid(), "2", "2710000113478");
-            var snapshot = JsonSerializer.Serialize(new { lines = new[] { line with { Quantity = 1 } } });
+            var line = new InvoiceEntryLine(Guid.NewGuid(), "کاغذ A4", 3, 100000, 3.3333333333m, 0,
+                Guid.NewGuid(), "2", "2710000113478", RowDiscountRial: 10m);
+            var snapshot = JsonSerializer.Serialize(new { lines = new[] { line.WithQuantity(1m) } });
             var originalSnapshot = JsonSerializer.Serialize(new { lines = new[] { line } });
             await db.Database.ExecuteSqlInterpolatedAsync($"""
-                INSERT INTO invoice_documents VALUES ({original},{owner},{taxpayer},CAST({originalSnapshot} AS jsonb));
-                INSERT INTO invoice_documents VALUES ({returned},{owner},{taxpayer},CAST({snapshot} AS jsonb));
+                INSERT INTO invoice_documents (id,customer_user_id,taxpayer_id,snapshot_json) VALUES
+                    ({original},{owner},{taxpayer},CAST({originalSnapshot} AS jsonb)),
+                    ({returned},{owner},{taxpayer},CAST({snapshot} AS jsonb));
                 INSERT INTO sandbox_invoice_legal_relations VALUES ({original},{returned},{owner},{taxpayer},4,1);
                 INSERT INTO authority_invoice_legal_relations VALUES ({original},{returned},{owner},{taxpayer},4,1);
                 """);
@@ -48,7 +49,9 @@ public sealed class InvoiceLegalQuantityAdjustmentsTests
             var remaining = await InvoiceLegalQuantityAdjustments.AfterReturnsAsync(
                 db, owner, taxpayer, original, [line], production, reserveOne: false, CancellationToken.None);
             Assert.Equal(2m, Assert.Single(remaining).Quantity);
-            var edited = new[] { remaining[0] with { Quantity = 1 } };
+            Assert.Equal(6m, remaining[0].CalculateDiscountRial());
+            var edited = new[] { remaining[0].WithQuantity(1m) };
+            Assert.Equal(3m, edited[0].CalculateDiscountRial());
             var correction = Phase10CorrectionValidation.IsQuantityCorrection(remaining, edited, false);
             Assert.True(correction);
             Assert.True(Phase10CorrectionValidation.AllowedLines(remaining, edited, correction));

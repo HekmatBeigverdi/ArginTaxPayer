@@ -87,7 +87,8 @@ WHERE taxpayer_id=@taxpayer AND workspace_id=@invoice
                 if(row.ValueKind!=JsonValueKind.Object)return (InvoiceApiDecision.Invalid,null);
                 var quantity=Number(row,"quantity");
                 var unitPrice=Number(row,"unitPriceRial");
-                var discount=decimal.Truncate(Number(row,"discountPerUnitRial")*quantity);
+                var discount=decimal.Truncate(Number(row,"rowDiscountRial",
+                    Number(row,"discountPerUnitRial")*quantity));
                 var vatRate=Number(row,"vatRatePercent");
                 var unitId=Guid.TryParse(String(row,"unitId"),out var parsedUnitId)?parsedUnitId:(Guid?)null;
                 var unit=unitId is { } id?units.GetValueOrDefault(id):default;

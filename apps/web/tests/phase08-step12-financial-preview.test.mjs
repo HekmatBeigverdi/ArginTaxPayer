@@ -18,3 +18,16 @@ test("validates malformed decimals and excessive discounts",()=>{
  assert.throws(()=>invoicePreview([line("1","123oops","0","10")]));
  assert.throws(()=>invoicePreview([line("1","100","101","10")]));
 });
+test("the production invoice figures apply the row discount once in final review",()=>{
+ assert.deepEqual(invoicePreview([{...line("5480","527272","105454.4","10"),
+  rowDiscount:"288945056"}]), {base:2889450560,discount:288945056,vat:260050550,total:2860556054});
+});
+test("a row discount preserves the exact rial amount when the per-unit share repeats",()=>{
+ assert.deepEqual(invoicePreview([{...line("7","412778651.5","41277865.14285714","10"),
+  rowDiscount:"288945056"}]), {base:2889450560,discount:288945056,vat:260050550,total:2860556054});
+});
+test("a row discount is truncated and checked against the row gross",()=>{
+ assert.deepEqual(invoicePreview([{...line("3","3.75","0","50"),rowDiscount:"2.99"}]),
+  {base:11,discount:2,vat:4,total:13});
+ assert.throws(()=>invoicePreview([{...line("3","3.75","0","50"),rowDiscount:"12"}]));
+});

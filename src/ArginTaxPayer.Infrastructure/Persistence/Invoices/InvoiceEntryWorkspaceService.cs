@@ -45,7 +45,31 @@ public sealed record InvoiceWorkspaceHistoryResult(InvoiceApiDecision Decision,
 public sealed record InvoiceEntryLine(Guid? CatalogItemId, string Description,
     decimal Quantity, decimal UnitPriceRial, decimal DiscountPerUnitRial, decimal? VatRatePercent,
     Guid? UnitId = null, string? CatalogCodeSnapshot = null,
-    string? OfficialIdentifierSnapshot = null);
+    string? OfficialIdentifierSnapshot = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] decimal? RowDiscountRial = null)
+{
+    internal decimal CalculateDiscountRial() =>
+        decimal.Truncate(RowDiscountRial ?? checked(Quantity * DiscountPerUnitRial));
+
+    internal InvoiceEntryLine WithQuantity(decimal quantity) =>
+        this with { Quantity = quantity, RowDiscountRial = RowDiscountAt(quantity) };
+
+    internal InvoiceEntryLine WithDiscountFrom(InvoiceEntryLine original) =>
+        this with
+        {
+            RowDiscountRial = DiscountPerUnitRial == original.DiscountPerUnitRial
+                ? original.RowDiscountAt(Quantity) : null
+        };
+
+    private decimal? RowDiscountAt(decimal quantity)
+    {
+        if (quantity == Quantity || RowDiscountRial is null)
+            return RowDiscountRial;
+        return Quantity > 0
+            ? decimal.Truncate(RowDiscountRial.Value * quantity / Quantity)
+            : null;
+    }
+}
 public enum InvoiceDraftSettlementMethod { Unknown = 0, Cash = 1, Credit = 2, CashAndCredit = 3 }
 
 public sealed record InvoiceDraftFinancialSummary(decimal GrossRial, decimal DiscountRial,
@@ -66,7 +90,7 @@ public static class InvoiceDraftSettlementPolicy
             // finalized wire projection; otherwise the UI total and `vam` can
             // differ when a line calculation has fractional rial digits.
             var grossLine = decimal.Truncate(checked(line.Quantity * line.UnitPriceRial));
-            var discountLine = decimal.Truncate(checked(line.Quantity * line.DiscountPerUnitRial));
+            var discountLine = line.CalculateDiscountRial();
             var baseLine = checked(grossLine - discountLine);
             var vatLine = decimal.Truncate(checked(
                 baseLine * (line.VatRatePercent ?? 0m) / 100m));
@@ -222,7 +246,8 @@ public sealed class InvoiceEntryWorkspaceService(
             input.Lines.Any(l => l.Description is null || l.Description.Length > 256 ||
                 l.Description.Any(char.IsControl) || l.Quantity is < 0 or > 999999999m ||
                 l.UnitPriceRial is < 0 or > 999999999999999m ||
-                l.DiscountPerUnitRial < 0 || l.DiscountPerUnitRial > l.UnitPriceRial ||
+                l.DiscountPerUnitRial < 0 || l.RowDiscountRial < 0 ||
+                l.RowDiscountRial is null && l.DiscountPerUnitRial > l.UnitPriceRial ||
                 l.VatRatePercent is < 0 or >= 1000))
             return false;
         static bool Digits(string? v,int max) => v is {Length: > 0} &&
@@ -251,6 +276,9 @@ public sealed class InvoiceEntryWorkspaceService(
             return false;
         try
         {
+            if (input.Lines.Any(line => line.CalculateDiscountRial() >
+                decimal.Truncate(line.Quantity * line.UnitPriceRial)))
+                return false;
             var summary = InvoiceDraftSettlementPolicy.Calculate(input.Lines,
                 input.OtherTaxAndLegalFeesRial ?? 0m);
             if (!(input.Type == 2 && input.Pattern == 1) && input.LastCompletedStep == 2 &&

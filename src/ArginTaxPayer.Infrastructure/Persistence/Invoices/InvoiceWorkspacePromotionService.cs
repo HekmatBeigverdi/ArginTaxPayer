@@ -244,7 +244,7 @@ AND private_envelope_json IS NOT NULL)
                     financialPreview=InvoiceFinancialCalculator.Preview(
                         input.Lines.Select((line,index)=>new InvoiceFinancialInput(
                             line.CatalogItemId!.Value,line.Quantity,line.UnitPriceRial,
-                            decimal.Truncate(line.Quantity*line.DiscountPerUnitRial),
+                            line.CalculateDiscountRial(),
                             line.VatRatePercent, OtherTaxesRial:
                                 index==0 ? input.OtherTaxAndLegalFeesRial ?? 0m : 0m)).ToArray(),
                         new InvoiceTypePattern(ElectronicInvoiceType.First,1),
