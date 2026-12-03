@@ -89,10 +89,11 @@ internal static class Phase10EffectiveInvoiceQuery
                   OR EXISTS(SELECT 1 FROM sandbox_invoice_correction_drafts retry
                     WHERE retry.workspace_id=d.id AND retry.customer_user_id=d.customer_user_id
                       AND retry.taxpayer_id=d.taxpayer_id)
-                  OR EXISTS(SELECT 1 FROM invoice_rejection_replacements rejected
+                  -- A frozen retry with no dispatch must leave the rejection action available.
+                  OR (op.state IS NOT NULL AND EXISTS(SELECT 1 FROM invoice_rejection_replacements rejected
                     WHERE rejected.successor_invoice_id=d.id
                       AND rejected.customer_user_id=d.customer_user_id
-                      AND rejected.taxpayer_id=d.taxpayer_id)
+                      AND rejected.taxpayer_id=d.taxpayer_id))
                 ORDER BY c.depth DESC,c.created_at_utc DESC,d.id DESC
                 """;
             foreach (var (name, value) in new (string, object)[] { ("ids", ids), ("owners", owners), ("taxpayers", taxpayers) })
