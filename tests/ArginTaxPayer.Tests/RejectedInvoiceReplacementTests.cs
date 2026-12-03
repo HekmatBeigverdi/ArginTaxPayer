@@ -27,6 +27,50 @@ public sealed class RejectedInvoiceReplacementTests
     }
 
     [Phase09PostgresFact]
+    public async Task Frozen_retry_without_dispatch_does_not_override_rejected_original()
+    {
+        await using var db = await ViewDatabase();
+        await db.Database.ExecuteSqlRawAsync("""
+ALTER TABLE invoice_documents ADD COLUMN issue_date_utc timestamptz NOT NULL DEFAULT now();
+ALTER TABLE invoice_dispatch_operations ADD COLUMN state int NOT NULL DEFAULT 5;
+CREATE TEMP TABLE sandbox_invoice_correction_drafts(operation_id uuid, invoice_id uuid, workspace_id uuid,
+ customer_user_id uuid, taxpayer_id uuid, created_at_utc timestamptz);
+CREATE TEMP TABLE invoice_entry_workspace_revisions(workspace_id uuid, customer_user_id uuid,
+ taxpayer_id uuid, action text, snapshot_json jsonb, occurred_at_utc timestamptz);
+CREATE TEMP TABLE sandbox_authority_inquiry_reports(id uuid, invoice_id uuid, customer_user_id uuid,
+ taxpayer_id uuid, report_json jsonb, observed_at_utc timestamptz);
+CREATE TEMP TABLE sandbox_invoice_legal_relations(predecessor_invoice_id uuid, successor_invoice_id uuid,
+ customer_user_id uuid, taxpayer_id uuid, created_at_utc timestamptz, state int);
+CREATE TEMP TABLE authority_invoice_legal_relations (LIKE sandbox_invoice_legal_relations);
+""");
+        var owner = Guid.NewGuid();
+        var taxpayer = Guid.NewGuid();
+        var original = Guid.NewGuid();
+        var retry = Guid.NewGuid();
+        var originalOperation = Guid.NewGuid();
+        var retryOperation = Guid.NewGuid();
+        var now = DateTime.UtcNow;
+        await db.Database.ExecuteSqlInterpolatedAsync($"""
+INSERT INTO invoice_documents(id,customer_user_id,taxpayer_id,subject)
+VALUES ({original},{owner},{taxpayer},1), ({retry},{owner},{taxpayer},1);
+INSERT INTO invoice_dispatch_operations VALUES ({originalOperation},{original},{owner},{taxpayer},1,{now},5);
+INSERT INTO invoice_rejection_replacements VALUES
+ ({Guid.NewGuid()},{owner},{taxpayer},{original},{originalOperation},{retry},{now});
+""");
+        await Report(db, owner, taxpayer, original, originalOperation, now, "FAILED");
+
+        var effective = await Phase10EffectiveInvoiceQuery.ReadAsync(db, [original], [owner], [taxpayer], default);
+        Assert.Empty(effective);
+
+        await db.Database.ExecuteSqlInterpolatedAsync($"""
+INSERT INTO invoice_dispatch_operations VALUES ({retryOperation},{retry},{owner},{taxpayer},1,{now},5);
+""");
+        effective = await Phase10EffectiveInvoiceQuery.ReadAsync(db, [original], [owner], [taxpayer], default);
+        Assert.Equal(retry, effective[original].InvoiceId);
+        Assert.Equal("ACKNOWLEDGED", effective[original].Status);
+    }
+
+    [Phase09PostgresFact]
     public async Task Rejected_original_is_hidden_only_after_its_replacement_is_confirmed_successful()
     {
         await using var db=await ViewDatabase();
