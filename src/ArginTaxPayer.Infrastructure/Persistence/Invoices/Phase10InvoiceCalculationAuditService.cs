@@ -126,7 +126,7 @@ public sealed class Phase10InvoiceCalculationAuditService(
                         calculationW2 = parsedW2;
                     var inputs = lines.Select((line, index) => new InvoiceFinancialInput(
                         line.CatalogItemId ?? Guid.Empty, line.Quantity, line.UnitPriceRial,
-                        decimal.Truncate(line.Quantity * line.DiscountPerUnitRial),
+                        line.CalculateDiscountRial(),
                         line.VatRatePercent, OtherTaxesRial: index == 0 ? calculationW2 ?? 0m : 0m)).ToArray();
                     var calculated = InvoiceFinancialCalculator.Preview(inputs,
                         new InvoiceTypePattern(ElectronicInvoiceType.First, 1),

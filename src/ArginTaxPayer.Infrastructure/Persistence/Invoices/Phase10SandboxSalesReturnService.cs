@@ -239,18 +239,14 @@ public sealed class Phase10SandboxSalesReturnService(
         {
             return new(InvoiceApiDecision.Invalid, "illegal_return_fields");
         }
-        if (edited.Any(x => x.Quantity * x.UnitPriceRial != decimal.Truncate(x.Quantity * x.UnitPriceRial) ||
-            x.Quantity * x.DiscountPerUnitRial != decimal.Truncate(x.Quantity * x.DiscountPerUnitRial)))
-        {
-            return new(InvoiceApiDecision.Invalid, "non_integral_rial");
-        }
-
         InvoiceFinancialPreview financial;
         try
         {
+            for (var index = 0; index < edited.Length; index++)
+                edited[index] = edited[index].WithDiscountFrom(baseline[index]);
             financial = InvoiceFinancialCalculator.Preview(edited.Where(x => x.Quantity > 0).Select(x => new InvoiceFinancialInput(
                 x.CatalogItemId ?? Guid.Empty, x.Quantity, x.UnitPriceRial,
-                decimal.Truncate(x.Quantity * x.DiscountPerUnitRial), x.VatRatePercent)).ToArray(),
+                x.CalculateDiscountRial(), x.VatRatePercent)).ToArray(),
                 new InvoiceTypePattern(ElectronicInvoiceType.First, 1),
                 new InvoiceRoundingPolicy(OfficialV79InvoicePatternMatrix.Edition));
         }

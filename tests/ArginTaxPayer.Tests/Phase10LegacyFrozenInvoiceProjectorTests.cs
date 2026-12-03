@@ -113,12 +113,28 @@ public sealed class Phase10LegacyFrozenInvoiceProjectorTests
     }
 
     [Fact]
-    public void Fractional_rial_amounts_are_not_silently_rounded()
+    public void Projects_exact_row_discount_and_truncates_fractional_gross_and_vat()
     {
-        Assert.Throws<ArgumentException>(()=>Phase10LegacyFrozenInvoiceProjector.Project(
-            Make(unitPrice:100.25m),"AAAAAAAAAAAAAAAAAAAAAA",
-            "12345678901","98765432101",
-            new Dictionary<Guid,string>{{UnitId,"1"}}));
+        var invoice = Make();
+        var line = new InvoiceEntryLine(Guid.NewGuid(), "خدمات", 7m, 412778651.5m,
+            41277865.14285714m, 10m, UnitId, OfficialIdentifierSnapshot: "1234567890123",
+            RowDiscountRial: 288945056m);
+        invoice.SnapshotJson = JsonSerializer.Serialize(new
+        {
+            sourceWorkspaceId = InvoiceId, sourceRevision = 1, environment = "Sandbox",
+            invoiceType = 1, pattern = 1, buyerPersonType = 2, lines = new[] { line },
+            settlementMethod = 1, cashAmountRial = 2860556054L, creditAmountRial = 0
+        });
+        var taxId = Phase10FiscalInvoiceIdentifier.Generate("ABC123", 26, invoice.IssueDateUtc);
+        var wire = Phase10LegacyFrozenInvoiceProjector.Project(invoice, taxId,
+            "12345678901", "98765432101", new Dictionary<Guid, string> { [UnitId] = "1" });
+        using var doc = JsonDocument.Parse(wire.Json);
+        var item = doc.RootElement.GetProperty("body")[0];
+        Assert.Equal(2889450560L, item.GetProperty("prdis").GetInt64());
+        Assert.Equal(288945056L, item.GetProperty("dis").GetInt64());
+        Assert.Equal(2600505504L, item.GetProperty("adis").GetInt64());
+        Assert.Equal(260050550L, item.GetProperty("vam").GetInt64());
+        Assert.Equal(2860556054L, doc.RootElement.GetProperty("header").GetProperty("tbill").GetInt64());
     }
 
     [Fact]

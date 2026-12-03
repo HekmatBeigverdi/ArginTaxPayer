@@ -76,13 +76,8 @@ public static class Phase10LegacyFrozenInvoiceProjector
 
         var financialInputs = entries.Select(item => new InvoiceFinancialInput(
             item.CatalogItemId ?? Guid.Empty, item.Quantity, item.UnitPriceRial,
-            decimal.Truncate(item.Quantity * item.DiscountPerUnitRial), item.VatRatePercent))
+            item.CalculateDiscountRial(), item.VatRatePercent))
             .ToArray();
-        if (entries.Any(item =>
-                decimal.Truncate(item.Quantity * item.UnitPriceRial) != item.Quantity * item.UnitPriceRial ||
-                decimal.Truncate(item.Quantity * item.DiscountPerUnitRial) !=
-                    item.Quantity * item.DiscountPerUnitRial))
-            throw new ArgumentException("Snapshot line rial amounts must be whole numbers.");
         InvoiceFinancialPreview financial;
         try
         {

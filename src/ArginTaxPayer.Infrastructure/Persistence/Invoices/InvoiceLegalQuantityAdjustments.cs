@@ -12,7 +12,7 @@ internal static class InvoiceLegalQuantityAdjustments
     internal sealed record SalesReturnBasis(InvoiceEntryLine[] Lines, decimal[] AlreadyReturned)
     {
         public InvoiceEntryLine[] AvailableLines(bool reserveOne) => Lines.Select((line, index) =>
-            line with { Quantity = Math.Max(0m, line.Quantity - AlreadyReturned[index] - (reserveOne ? 1m : 0m)) })
+            line.WithQuantity(Math.Max(0m, line.Quantity - AlreadyReturned[index] - (reserveOne ? 1m : 0m))))
             .ToArray();
     }
 
@@ -182,7 +182,7 @@ internal static class InvoiceLegalQuantityAdjustments
                 new NpgsqlParameter("predecessor", predecessor), new NpgsqlParameter("position", position))
                 .SingleAsync(ct);
             var available = result[i].Quantity - returned - (reserveOne ? 1m : 0m);
-            result[i] = result[i] with { Quantity = Math.Max(0m, available) };
+            result[i] = result[i].WithQuantity(Math.Max(0m, available));
         }
         return result;
     }

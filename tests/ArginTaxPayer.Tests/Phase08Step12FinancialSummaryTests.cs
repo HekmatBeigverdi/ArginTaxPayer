@@ -1,3 +1,4 @@
+using System.Text.Json;
 using ArginTaxPayer.Infrastructure.Persistence.Invoices;
 using Xunit;
 
@@ -5,6 +6,31 @@ namespace ArginTaxPayer.Tests;
 
 public sealed class Phase08Step12FinancialSummaryTests
 {
+    [Fact]
+    public void Explicit_row_discount_survives_draft_storage_and_reconciles_final_settlement()
+    {
+        var line = new InvoiceEntryLine(null, "کالا", 5480m, 527272m,
+            52727.2m, 10m, RowDiscountRial: 288945056m);
+        var draft = new SaveInvoiceEntryRequest(null, Guid.NewGuid(), 0, 2,
+            new DateTime(2026, 12, 3, 0, 0, 0, DateTimeKind.Utc), Guid.NewGuid(),
+            1, 1, [line], SettlementMethod: InvoiceDraftSettlementMethod.Cash,
+            CashAmountRial: 2860556054m, CreditAmountRial: 0m);
+        var resumed = JsonSerializer.Deserialize<SaveInvoiceEntryRequest>(JsonSerializer.Serialize(draft))!;
+
+        Assert.True(InvoiceEntryWorkspaceService.Valid(resumed));
+        Assert.Equal(new InvoiceDraftFinancialSummary(2889450560m, 288945056m,
+            2600505504m, 260050550m, 2860556054m),
+            InvoiceDraftSettlementPolicy.Calculate(resumed.Lines!));
+        Assert.False(InvoiceEntryWorkspaceService.Valid(resumed with
+        {
+            Lines = [line with { RowDiscountRial = 2889450561m }]
+        }));
+        Assert.False(InvoiceEntryWorkspaceService.Valid(resumed with
+        {
+            Lines = [line with { RowDiscountRial = -0.5m }]
+        }));
+    }
+
     [Fact]
     public void Preview_uses_the_same_rial_truncation_as_the_submission_calculator()
     {
